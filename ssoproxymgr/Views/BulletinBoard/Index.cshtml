@@ -1,0 +1,326 @@
+@{
+    ViewData["Title"] = "公告欄管理";
+}
+
+<div class="page-header flex-wrap gap-2">
+    <h3 class="page-title">
+        <span class="page-title-icon bg-gradient-info text-white me-2">
+            <i class="mdi mdi-bullhorn"></i>
+        </span>
+        公告欄管理
+    </h3>
+    <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="reloadBulletinsBtn">
+            <i class="mdi mdi-refresh me-1"></i>重新載入
+        </button>
+        <button class="btn btn-gradient-primary btn-sm" type="button" id="openCreateBulletinBtn">
+            <i class="mdi mdi-plus me-1"></i>新增公告
+        </button>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div id="bulletinStatus" class="status-toast"></div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" id="bulletinKeyword" class="form-control form-control-sm" style="width: 220px;" placeholder="搜尋標題或內容..." />
+            <select id="bulletinFilter" class="form-select form-select-sm" style="width: 140px;">
+                <option value="all">全部狀態</option>
+                <option value="active">上架中</option>
+                <option value="scheduled">排程中</option>
+                <option value="expired">已過期</option>
+                <option value="disabled">已停用</option>
+            </select>
+        </div>
+    </div>
+</div>
+
+<div class="card grid-margin">
+    <div class="card-body">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <h4 class="card-title mb-0">公告列表</h4>
+                <span id="bulletinTotalBadge" class="badge badge-gradient-info">0</span>
+            </div>
+            <span class="small text-muted">狀態為「上架中」的公告會即時顯示於管理介面右上角公告欄。</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th style="width: 80px;">編號</th>
+                        <th style="width: 110px;">狀態</th>
+                        <th style="min-width: 180px;">公告標題</th>
+                        <th style="min-width: 240px;">公告內容</th>
+                        <th style="width: 210px;">上下架期間</th>
+                        <th style="width: 150px;">最後更新（UTC）</th>
+                        <th style="width: 150px;" class="text-center">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="bulletinTableBody">
+                    <tr>
+                        <td colspan="7" class="text-center text-muted py-4">載入中...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- 新增 / 編輯公告 Modal -->
+<div class="modal fade" id="bulletinModal" tabindex="-1" aria-labelledby="bulletinModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <form id="bulletinForm">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="bulletinModalLabel">新增公告</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="bulletinSerialNo" />
+                    <div id="bulletinFormError" class="alert alert-danger d-none py-2 small"></div>
+
+                    <div class="mb-3">
+                        <label for="bulletinTitleInput" class="form-label fw-semibold">公告標題 <span class="text-danger">*</span></label>
+                        <input type="text" id="bulletinTitleInput" class="form-control" maxlength="256" required placeholder="例如：系統例行維護通知" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="bulletinContentInput" class="form-label fw-semibold">公告內容 <span class="text-danger">*</span></label>
+                        <textarea id="bulletinContentInput" class="form-control" rows="5" required placeholder="請輸入公告詳細內容..."></textarea>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="bulletinStartTimeInput" class="form-label fw-semibold">上架開始時間 <span class="text-danger">*</span></label>
+                            <input type="datetime-local" id="bulletinStartTimeInput" class="form-control" required />
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label for="bulletinEndTimeInput" class="form-label fw-semibold">下架結束時間 <span class="text-danger">*</span></label>
+                            <input type="datetime-local" id="bulletinEndTimeInput" class="form-control" required />
+                        </div>
+                    </div>
+
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="bulletinIsEnabledInput" checked />
+                        <label class="form-check-label fw-semibold" for="bulletinIsEnabledInput">啟用此公告</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="btn btn-gradient-primary btn-sm" id="saveBulletinBtn">儲存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const statusEl = document.getElementById('bulletinStatus');
+            const tableBody = document.getElementById('bulletinTableBody');
+            const totalBadge = document.getElementById('bulletinTotalBadge');
+            const keywordInput = document.getElementById('bulletinKeyword');
+            const filterSelect = document.getElementById('bulletinFilter');
+
+            const modalEl = document.getElementById('bulletinModal');
+            const modalLabel = document.getElementById('bulletinModalLabel');
+            const formEl = document.getElementById('bulletinForm');
+            const formErrorEl = document.getElementById('bulletinFormError');
+            const serialNoInput = document.getElementById('bulletinSerialNo');
+            const titleInput = document.getElementById('bulletinTitleInput');
+            const contentInput = document.getElementById('bulletinContentInput');
+            const startTimeInput = document.getElementById('bulletinStartTimeInput');
+            const endTimeInput = document.getElementById('bulletinEndTimeInput');
+            const isEnabledInput = document.getElementById('bulletinIsEnabledInput');
+            const saveBtn = document.getElementById('saveBulletinBtn');
+
+            let allItems = [];
+
+            function setStatus(message, type) {
+                statusEl.textContent = message;
+                statusEl.className = 'status-toast' + (type ? ' ' + type : '');
+            }
+
+            function getItemStatus(item) {
+                if (!item.isEnabled) {
+                    return { key: 'disabled', label: '已停用', badgeClass: 'badge-secondary' };
+                }
+                const now = Date.now();
+                const start = new Date(item.startTime).getTime();
+                const end = new Date(item.endTime).getTime();
+                if (now < start) {
+                    return { key: 'scheduled', label: '排程中', badgeClass: 'badge-gradient-warning' };
+                }
+                if (now > end) {
+                    return { key: 'expired', label: '已過期', badgeClass: 'badge-dark' };
+                }
+                return { key: 'active', label: '上架中', badgeClass: 'badge-gradient-success' };
+            }
+
+            function renderTable() {
+                const keyword = keywordInput.value.trim().toLowerCase();
+                const filter = filterSelect.value;
+
+                const filtered = allItems.filter(item => {
+                    const st = getItemStatus(item);
+                    if (filter !== 'all' && st.key !== filter) {
+                        return false;
+                    }
+                    if (keyword) {
+                        const haystack = `${item.title || ''} ${item.content || ''} ${item.serialNo}`.toLowerCase();
+                        return haystack.includes(keyword);
+                    }
+                    return true;
+                });
+
+                totalBadge.textContent = String(filtered.length);
+
+                if (filtered.length === 0) {
+                    tableBody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">查無符合條件的公告資料。</td></tr>';
+                    return;
+                }
+
+                tableBody.innerHTML = '';
+                filtered.forEach(item => {
+                    const st = getItemStatus(item);
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td class="code-font">#${window.mgrUtils.escapeHtml(item.serialNo)}</td>
+                        <td><label class="badge ${st.badgeClass}">${st.label}</label></td>
+                        <td class="fw-semibold">${window.mgrUtils.escapeHtml(item.title)}</td>
+                        <td>
+                            <div style="max-width: 320px; white-space: pre-wrap; word-break: break-word;">${window.mgrUtils.escapeHtml(item.content)}</div>
+                        </td>
+                        <td class="small">
+                            <div>起：${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.startTime))}</div>
+                            <div>迄：${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.endTime))}</div>
+                        </td>
+                        <td class="small text-muted">${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.updatedAt))}</td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-outline-primary btn-sm me-1 btn-edit">編輯</button>
+                            <button type="button" class="btn btn-outline-danger btn-sm btn-delete">刪除</button>
+                        </td>
+                    `;
+
+                    tr.querySelector('.btn-edit').addEventListener('click', () => openModal(item));
+                    tr.querySelector('.btn-delete').addEventListener('click', () => deleteBulletin(item));
+                    tableBody.appendChild(tr);
+                });
+            }
+
+            function openModal(item = null) {
+                formErrorEl.classList.add('d-none');
+                if (item) {
+                    modalLabel.textContent = `編輯公告 #${item.serialNo}`;
+                    serialNoInput.value = String(item.serialNo);
+                    titleInput.value = item.title || '';
+                    contentInput.value = item.content || '';
+                    startTimeInput.value = window.mgrUtils.toLocalInputValue(item.startTime);
+                    endTimeInput.value = window.mgrUtils.toLocalInputValue(item.endTime);
+                    isEnabledInput.checked = item.isEnabled !== false;
+                } else {
+                    const now = new Date();
+                    const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+                    modalLabel.textContent = '新增公告';
+                    serialNoInput.value = '';
+                    titleInput.value = '';
+                    contentInput.value = '';
+                    startTimeInput.value = window.mgrUtils.toLocalInputValue(now);
+                    endTimeInput.value = window.mgrUtils.toLocalInputValue(nextWeek);
+                    isEnabledInput.checked = true;
+                }
+
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+
+            async function loadBulletins() {
+                setStatus('載入公告資料中...', '');
+                const res = await window.mgrUtils.callJsonApi('/api/bulletin', 'GET');
+                if (!res.ok) {
+                    setStatus('載入失敗：' + res.message, 'error');
+                    tableBody.innerHTML = `<tr><td colspan="7" class="text-center text-danger py-4">${window.mgrUtils.escapeHtml(res.message)}</td></tr>`;
+                    return;
+                }
+
+                allItems = Array.isArray(res.data) ? res.data : [];
+                renderTable();
+                setStatus('公告資料已載入', 'success');
+            }
+
+            async function deleteBulletin(item) {
+                if (!confirm(`確定要刪除公告「#${item.serialNo} ${item.title}」嗎？`)) {
+                    return;
+                }
+
+                setStatus('刪除公告中...', '');
+                const res = await window.mgrUtils.callJsonApi(`/api/bulletin/${item.serialNo}`, 'DELETE');
+                if (!res.ok) {
+                    setStatus('刪除失敗：' + res.message, 'error');
+                    return;
+                }
+
+                setStatus('公告已刪除', 'success');
+                await loadBulletins();
+                if (typeof window.refreshHeaderBulletins === 'function') {
+                    window.refreshHeaderBulletins();
+                }
+            }
+
+            formEl.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                formErrorEl.classList.add('d-none');
+
+                const payload = {
+                    title: titleInput.value.trim(),
+                    content: contentInput.value.trim(),
+                    isEnabled: isEnabledInput.checked,
+                    startTime: startTimeInput.value,
+                    endTime: endTimeInput.value
+                };
+
+                if (!payload.title || !payload.content) {
+                    formErrorEl.textContent = '請填寫公告標題與內容。';
+                    formErrorEl.classList.remove('d-none');
+                    return;
+                }
+
+                if (!payload.startTime || !payload.endTime || new Date(payload.endTime) < new Date(payload.startTime)) {
+                    formErrorEl.textContent = '下架結束時間不可早於上架開始時間。';
+                    formErrorEl.classList.remove('d-none');
+                    return;
+                }
+
+                const serialNo = serialNoInput.value.trim();
+                const isEdit = serialNo !== '';
+                const url = isEdit ? `/api/bulletin/${serialNo}` : '/api/bulletin';
+                const method = isEdit ? 'PUT' : 'POST';
+
+                saveBtn.disabled = true;
+                const res = await window.mgrUtils.callJsonApi(url, method, payload);
+                saveBtn.disabled = false;
+
+                if (!res.ok) {
+                    formErrorEl.textContent = res.message || '儲存失敗';
+                    formErrorEl.classList.remove('d-none');
+                    return;
+                }
+
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                setStatus(isEdit ? '公告更新成功' : '公告新增成功', 'success');
+                await loadBulletins();
+                if (typeof window.refreshHeaderBulletins === 'function') {
+                    window.refreshHeaderBulletins();
+                }
+            });
+
+            document.getElementById('openCreateBulletinBtn').addEventListener('click', () => openModal(null));
+            document.getElementById('reloadBulletinsBtn').addEventListener('click', loadBulletins);
+            keywordInput.addEventListener('input', renderTable);
+            filterSelect.addEventListener('change', renderTable);
+
+            loadBulletins();
+        })();
+    </script>
+}

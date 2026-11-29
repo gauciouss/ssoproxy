@@ -1,0 +1,458 @@
+@{
+    var currentController = (ViewContext.RouteData.Values["controller"]?.ToString() ?? "Home").ToLowerInvariant();
+    var pageTitle = ViewData["Title"] as string ?? "管理介面";
+    var userName = User.Identity?.Name ?? "管理員";
+}
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <title>@pageTitle - SSO Proxy 管理介面</title>
+    <link rel="stylesheet" href="/purple/assets/vendors/mdi/css/materialdesignicons.min.css" />
+    <link rel="stylesheet" href="/purple/assets/vendors/ti-icons/css/themify-icons.css" />
+    <link rel="stylesheet" href="/purple/assets/vendors/css/vendor.bundle.base.css" />
+    <link rel="stylesheet" href="/purple/assets/vendors/font-awesome/css/font-awesome.min.css" />
+    <link rel="stylesheet" href="/purple/assets/css/style.css" />
+    <link rel="shortcut icon" href="/purple/assets/images/favicon.png" />
+    <style>
+        body {
+            font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        }
+
+        .brand-title-link {
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: #9a55ff !important;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            letter-spacing: 0.3px;
+        }
+
+        .brand-title-mini {
+            font-size: 1.2rem;
+            font-weight: 800;
+            color: #9a55ff !important;
+            text-decoration: none;
+        }
+
+        .header-bulletin-trigger {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px !important;
+            border-radius: 999px;
+            background: #f6f2ff;
+            color: #5b21b6 !important;
+            max-width: 340px;
+            transition: background-color 0.15s ease;
+        }
+
+        .header-bulletin-trigger:hover {
+            background: #ede9fe;
+        }
+
+        .header-bulletin-summary {
+            font-size: 0.85rem;
+            font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 210px;
+        }
+
+        .header-bulletin-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 6px;
+            border-radius: 999px;
+            background: #dc2626;
+            color: #ffffff;
+            font-size: 0.72rem;
+            font-weight: 700;
+        }
+
+        .header-bulletin-badge.is-empty {
+            background: #9ca3af;
+        }
+
+        .bulletin-dropdown-menu {
+            width: 380px;
+            max-width: calc(100vw - 24px);
+            padding: 0;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+        }
+
+        .bulletin-dropdown-list {
+            max-height: 320px;
+            overflow-y: auto;
+        }
+
+        .bulletin-dropdown-item {
+            white-space: normal;
+            cursor: pointer;
+            padding: 12px 16px;
+            border-bottom: 1px solid #f1f5f9;
+        }
+
+        .bulletin-dropdown-item:hover {
+            background: #faf5ff;
+        }
+
+        .bulletin-item-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: #1f2937;
+            margin-bottom: 4px;
+        }
+
+        .bulletin-item-content {
+            font-size: 0.82rem;
+            color: #4b5563;
+            margin-bottom: 4px;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+
+        .bulletin-item-time {
+            font-size: 0.75rem;
+            color: #9ca3af;
+        }
+
+        .sidebar .nav .nav-item.active > .nav-link {
+            background: linear-gradient(90deg, rgba(154, 85, 255, 0.12), rgba(154, 85, 255, 0.02));
+            border-radius: 6px;
+        }
+
+        .status-toast {
+            min-height: 22px;
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+
+        .status-toast.success {
+            color: #15803d;
+        }
+
+        .status-toast.error {
+            color: #dc2626;
+        }
+
+        .code-font {
+            font-family: Consolas, Menlo, Monaco, monospace;
+        }
+    </style>
+    @await RenderSectionAsync("Styles", required: false)
+</head>
+<body>
+    <div class="container-scroller">
+        <nav class="navbar default-layout-navbar col-lg-12 col-12 p-0 fixed-top d-flex flex-row">
+            <div class="text-center navbar-brand-wrapper d-flex align-items-center justify-content-start ps-3">
+                <a class="navbar-brand brand-logo brand-title-link" href="/index">
+                    <i class="mdi mdi-shield-lock-outline"></i>
+                    <span>SSO Proxy 管理</span>
+                </a>
+                <a class="navbar-brand brand-logo-mini brand-title-mini" href="/index" title="SSO Proxy 管理">
+                    <i class="mdi mdi-shield-lock-outline"></i>
+                </a>
+            </div>
+            <div class="navbar-menu-wrapper d-flex align-items-stretch">
+                <button class="navbar-toggler navbar-toggler align-self-center" type="button" data-toggle="minimize">
+                    <span class="mdi mdi-menu"></span>
+                </button>
+                <ul class="navbar-nav navbar-nav-right align-items-center">
+                    <!-- 右上角公告欄 -->
+                    <li class="nav-item dropdown me-2">
+                        <a class="nav-link dropdown-toggle header-bulletin-trigger" id="bulletinDropdown" href="#" data-bs-toggle="dropdown" aria-expanded="false" title="檢視目前有效公告">
+                            <i class="mdi mdi-bullhorn-outline fs-5"></i>
+                            <span id="headerBulletinSummary" class="header-bulletin-summary d-none d-md-inline">載入公告中...</span>
+                            <span id="headerBulletinBadge" class="header-bulletin-badge is-empty">0</span>
+                        </a>
+                        <div class="dropdown-menu dropdown-menu-end navbar-dropdown bulletin-dropdown-menu" aria-labelledby="bulletinDropdown">
+                            <div class="d-flex align-items-center justify-content-between px-3 py-2 bg-light border-bottom">
+                                <h6 class="mb-0 fw-bold">系統公告欄</h6>
+                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="headerBulletinRefreshBtn">
+                                    <i class="mdi mdi-refresh"></i> 重新整理
+                                </button>
+                            </div>
+                            <div id="headerBulletinList" class="bulletin-dropdown-list">
+                                <div class="p-3 text-center text-muted small">載入中...</div>
+                            </div>
+                            <div class="p-2 text-center border-top bg-light">
+                                <a href="/BulletinBoard" class="small fw-semibold text-decoration-none">前往公告欄管理</a>
+                            </div>
+                        </div>
+                    </li>
+
+                    <!-- 使用者資訊與登出 -->
+                    <li class="nav-item nav-profile dropdown">
+                        <a class="nav-link dropdown-toggle" id="profileDropdown" href="#" data-bs-toggle="dropdown" aria-expanded="false">
+                            <div class="nav-profile-text">
+                                <p class="mb-0 text-black fw-semibold">
+                                    <i class="mdi mdi-account-circle-outline me-1 text-primary"></i>@userName
+                                </p>
+                            </div>
+                        </a>
+                        <div class="dropdown-menu dropdown-menu-end navbar-dropdown" aria-labelledby="profileDropdown">
+                            <a class="dropdown-item" href="/index">
+                                <i class="mdi mdi-view-dashboard-outline me-2 text-primary"></i> 系統總覽
+                            </a>
+                            <div class="dropdown-divider"></div>
+                            <a class="dropdown-item text-danger" href="/Account/Logout">
+                                <i class="mdi mdi-logout me-2 text-danger"></i> 登出系統
+                            </a>
+                        </div>
+                    </li>
+
+                    <li class="nav-item nav-logout d-none d-lg-block">
+                        <a class="nav-link" href="/Account/Logout" title="登出">
+                            <i class="mdi mdi-power"></i>
+                        </a>
+                    </li>
+                </ul>
+                <button class="navbar-toggler navbar-toggler-right d-lg-none align-self-center" type="button" data-toggle="offcanvas">
+                    <span class="mdi mdi-menu"></span>
+                </button>
+            </div>
+        </nav>
+
+        <div class="container-fluid page-body-wrapper">
+            <nav class="sidebar sidebar-offcanvas" id="sidebar">
+                <ul class="nav">
+                    <li class="nav-item nav-profile">
+                        <a href="/index" class="nav-link">
+                            <div class="nav-profile-text d-flex flex-column ms-0">
+                                <span class="font-weight-bold mb-1">@userName</span>
+                                <span class="text-secondary text-small">系統管理員</span>
+                            </div>
+                            <i class="mdi mdi-check-decagram text-success nav-profile-badge"></i>
+                        </a>
+                    </li>
+                    <li class="nav-item @(currentController == "home" ? "active" : "")">
+                        <a class="nav-link" href="/index">
+                            <span class="menu-title">系統總覽</span>
+                            <i class="mdi mdi-home menu-icon"></i>
+                        </a>
+                    </li>
+                    <li class="nav-item @(currentController == "proxy" ? "active" : "")">
+                        <a class="nav-link" href="/Proxy">
+                            <span class="menu-title">Reverse Proxy 設定</span>
+                            <i class="mdi mdi-lan menu-icon"></i>
+                        </a>
+                    </li>
+                    <li class="nav-item @(currentController == "bulletinboard" ? "active" : "")">
+                        <a class="nav-link" href="/BulletinBoard">
+                            <span class="menu-title">公告欄管理</span>
+                            <i class="mdi mdi-bullhorn menu-icon"></i>
+                        </a>
+                    </li>
+                    <li class="nav-item @(currentController == "stopindustry" ? "active" : "")">
+                        <a class="nav-link" href="/StopIndustry">
+                            <span class="menu-title">站停業種設定</span>
+                            <i class="mdi mdi-pause-octagon-outline menu-icon"></i>
+                        </a>
+                    </li>
+                    <li class="nav-item mt-3">
+                        <a class="nav-link text-danger" href="/Account/Logout">
+                            <span class="menu-title">登出系統</span>
+                            <i class="mdi mdi-logout menu-icon text-danger"></i>
+                        </a>
+                    </li>
+                </ul>
+            </nav>
+
+            <div class="main-panel">
+                <div class="content-wrapper">
+                    @RenderBody()
+                </div>
+                <footer class="footer">
+                    <div class="d-sm-flex justify-content-center justify-content-sm-between">
+                        <span class="text-muted text-center text-sm-left d-block d-sm-inline-block">SSO Proxy 管理介面（ssoproxymgr）</span>
+                        <span class="float-none float-sm-right d-block mt-1 mt-sm-0 text-center text-muted">Reverse Proxy &amp; Edge Defense Console</span>
+                    </div>
+                </footer>
+            </div>
+        </div>
+    </div>
+
+    <!-- 右上角公告詳情 Modal -->
+    <div class="modal fade" id="headerBulletinModal" tabindex="-1" aria-labelledby="headerBulletinModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="headerBulletinModalTitle">公告詳情</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted mb-3" id="headerBulletinModalPeriod"></div>
+                    <div id="headerBulletinModalContent" style="white-space: pre-wrap; line-height: 1.65;"></div>
+                </div>
+                <div class="modal-footer">
+                    <a href="/BulletinBoard" class="btn btn-outline-primary btn-sm">前往公告欄管理</a>
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">關閉</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/purple/assets/vendors/js/vendor.bundle.base.js"></script>
+    <script src="/purple/assets/js/off-canvas.js"></script>
+    <script src="/purple/assets/js/misc.js"></script>
+    <script>
+        window.mgrUtils = (function () {
+            function escapeHtml(text) {
+                return String(text ?? '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            }
+
+            function pad2(n) {
+                return String(n).padStart(2, '0');
+            }
+
+            function formatDateTime(value) {
+                if (!value) {
+                    return '-';
+                }
+                const d = new Date(value);
+                if (Number.isNaN(d.getTime())) {
+                    return String(value);
+                }
+                return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+            }
+
+            function toLocalInputValue(value) {
+                const d = value ? new Date(value) : new Date();
+                if (Number.isNaN(d.getTime())) {
+                    return '';
+                }
+                return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+            }
+
+            async function callJsonApi(url, method = 'GET', payload = null) {
+                try {
+                    const options = {
+                        method,
+                        headers: { 'Content-Type': 'application/json' }
+                    };
+                    if (payload !== null && payload !== undefined) {
+                        options.body = JSON.stringify(payload);
+                    }
+
+                    const response = await fetch(url, options);
+                    const text = await response.text();
+
+                    if (response.status === 401) {
+                        window.location.href = '/Account/Login?returnUrl=' + encodeURIComponent(window.location.pathname);
+                        return { ok: false, status: 401, data: null, message: '未登入或連線已逾時，正在導向登入頁面。' };
+                    }
+
+                    let data = null;
+                    if (text) {
+                        try {
+                            data = JSON.parse(text);
+                        } catch {
+                            data = null;
+                        }
+                    }
+
+                    if (!response.ok) {
+                        const message = data?.message || data?.title || text || `HTTP ${response.status}`;
+                        return { ok: false, status: response.status, data, message };
+                    }
+
+                    return { ok: true, status: response.status, data, message: data?.message || '' };
+                } catch (err) {
+                    return { ok: false, status: 0, data: null, message: err?.message || '網路連線異常' };
+                }
+            }
+
+            return {
+                escapeHtml,
+                formatDateTime,
+                toLocalInputValue,
+                callJsonApi
+            };
+        })();
+
+        (function initHeaderBulletins() {
+            const summaryEl = document.getElementById('headerBulletinSummary');
+            const badgeEl = document.getElementById('headerBulletinBadge');
+            const listEl = document.getElementById('headerBulletinList');
+            const refreshBtn = document.getElementById('headerBulletinRefreshBtn');
+            const modalEl = document.getElementById('headerBulletinModal');
+            const modalTitleEl = document.getElementById('headerBulletinModalTitle');
+            const modalPeriodEl = document.getElementById('headerBulletinModalPeriod');
+            const modalContentEl = document.getElementById('headerBulletinModalContent');
+
+            function showBulletinDetail(item) {
+                modalTitleEl.textContent = item.title || '系統公告';
+                modalPeriodEl.textContent = `有效期間：${window.mgrUtils.formatDateTime(item.startTime)} ～ ${window.mgrUtils.formatDateTime(item.endTime)}`;
+                modalContentEl.textContent = item.content || '';
+                const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                modal.show();
+            }
+
+            async function refreshHeaderBulletins() {
+                const res = await window.mgrUtils.callJsonApi('/api/bulletin/active', 'GET');
+                if (!res.ok) {
+                    summaryEl.textContent = '公告載入失敗';
+                    badgeEl.textContent = '!';
+                    badgeEl.classList.remove('is-empty');
+                    listEl.innerHTML = `<div class="p-3 text-center text-danger small">${window.mgrUtils.escapeHtml(res.message)}</div>`;
+                    return;
+                }
+
+                const items = Array.isArray(res.data) ? res.data : [];
+                badgeEl.textContent = String(items.length);
+
+                if (items.length === 0) {
+                    badgeEl.classList.add('is-empty');
+                    summaryEl.textContent = '目前無有效公告';
+                    listEl.innerHTML = '<div class="p-3 text-center text-muted small">目前沒有上架中的公告。</div>';
+                    return;
+                }
+
+                badgeEl.classList.remove('is-empty');
+                summaryEl.textContent = items[0].title || '系統公告';
+                listEl.innerHTML = '';
+
+                items.forEach(item => {
+                    const div = document.createElement('div');
+                    div.className = 'bulletin-dropdown-item';
+                    div.innerHTML = `
+                        <div class="bulletin-item-title">${window.mgrUtils.escapeHtml(item.title)}</div>
+                        <div class="bulletin-item-content">${window.mgrUtils.escapeHtml(item.content)}</div>
+                        <div class="bulletin-item-time">
+                            <i class="mdi mdi-clock-outline me-1"></i>${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.startTime))} ～ ${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.endTime))}
+                        </div>
+                    `;
+                    div.addEventListener('click', () => showBulletinDetail(item));
+                    listEl.appendChild(div);
+                });
+            }
+
+            refreshBtn?.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                refreshHeaderBulletins();
+            });
+
+            window.refreshHeaderBulletins = refreshHeaderBulletins;
+            refreshHeaderBulletins();
+        })();
+    </script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

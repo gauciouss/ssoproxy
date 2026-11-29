@@ -34,16 +34,21 @@ builder.Services.AddAuthorization();
 
 builder.Services.AddSingleton<ssoproxymgr.Repository.SqlConnectionFactory>();
 builder.Services.AddSingleton<ssoproxymgr.Repository.Proxy.IReverseProxyConfigDao, ssoproxymgr.Repository.Proxy.ReverseProxyConfigDao>();
+builder.Services.AddSingleton<ssoproxymgr.Repository.BulletinBoard.IBulletinBoardDao, ssoproxymgr.Repository.BulletinBoard.BulletinBoardDao>();
+builder.Services.AddSingleton<ssoproxymgr.Repository.StopIndustry.IStopIndustryDao, ssoproxymgr.Repository.StopIndustry.StopIndustryDao>();
 builder.Services.AddSingleton<ssoproxymgr.Services.ReverseProxyManagerService>();
+builder.Services.AddSingleton<ssoproxymgr.Services.BulletinBoardService>();
+builder.Services.AddSingleton<ssoproxymgr.Services.StopIndustryService>();
 
 var app = builder.Build();
 
+app.UseStaticFiles();
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllerRoute(
     name: "default",
-    pattern: "{controller=Proxy}/{action=Index}/{id?}");
+    pattern: "{controller=Home}/{action=Index}/{id?}");
 
 app.Run();

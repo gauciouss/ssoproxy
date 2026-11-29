@@ -5,7 +5,10 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.IdentityModel.Tokens;
 using NLog;
+using gd.Util;
+using gd.Core;
 
 namespace ssoproxymgr.Controllers;
 
@@ -28,7 +31,7 @@ public class AccountController : Controller
     {
         if (User.Identity?.IsAuthenticated == true)
         {
-            return RedirectToAction("Index", "Proxy");
+            return LocalRedirect("/index");
         }
 
         ViewData["ReturnUrl"] = returnUrl;
@@ -42,17 +45,22 @@ public class AccountController : Controller
     {
         var expectedUsername = _configuration["ManagerAuth:Username"];
         var expectedPassword = _configuration["ManagerAuth:Password"];
+        var environment = _configuration["environment"];
 
         if (string.Equals(username, expectedUsername, StringComparison.Ordinal) &&
             string.Equals(password, expectedPassword, StringComparison.Ordinal))
         {            
-            var proxyToken = await GetSsoProxyTokenAsync();
-            _logger.Debug("ssoproxy token: {}", proxyToken);
-            if (string.IsNullOrWhiteSpace(proxyToken))
+            string proxyToken = string.Empty;            
+            if (environment != "development" && string.IsNullOrWhiteSpace(proxyToken))
             {
-                ViewData["ReturnUrl"] = returnUrl;
-                ViewBag.ErrorMessage = "登入成功，但無法取得 ssoproxy API Token。";
-                return View();
+                proxyToken = await GetSsoProxyTokenAsync();
+                _logger.Debug("ssoproxy token: {}", proxyToken);
+                if(Util.IsEmpty(proxyToken))
+                {
+                    ViewData["ReturnUrl"] = returnUrl;
+                    ViewBag.ErrorMessage = "登入成功，但無法取得 ssoproxy API Token。";
+                    return View();
+                }  
             }
 
             var claims = new[]
@@ -73,8 +81,8 @@ public class AccountController : Controller
                     ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8)
                 });
 
-            var redirectUrl = string.IsNullOrWhiteSpace(returnUrl)
-                ? Url.Action("Index", "/") ?? "/"
+            var redirectUrl = string.IsNullOrWhiteSpace(returnUrl) || !Url.IsLocalUrl(returnUrl) || returnUrl == "/"
+                ? "/index"
                 : returnUrl;
 
             return LocalRedirect(redirectUrl);
@@ -145,9 +153,10 @@ public class AccountController : Controller
                     return rootLowerToken.GetString();
                 }
             }
-            catch
-            {
-                // Ignore and continue to the next endpoint.
+            catch(Exception ex)
+            {                
+                _logger.Error(ex, "Failed to get ssoproxy token from endpoint: {}", endpoint);
+                throw new GDException(GDExCode.Timeout);
             }
         }
 

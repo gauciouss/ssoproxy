@@ -4,11 +4,21 @@
 
 ## 功能
 
-- 讀取目前 Reverse Proxy 設定
-- 儲存到 SQL Server
-- 發佈到 `ssoproxy` 以更新 YARP runtime config
-- 管理介面前置登入驗證
-- 透過 `appsettings.json` 指定登入帳密
+### 管理介面登入驗證
+
+- 帳密設定在 `appsettings.json` 指定登入帳密
+
+### Reverse Proxy 設定
+- 讀取DB中目前 Reverse Proxy 的設定，並顯示於管理介面
+- 調整後將新的設定更新到 SQL Server，並發佈到 `ssoproxy` 以更新 YARP runtime config
+
+### 公告欄管理
+- 新增、編輯、刪除公告欄內容
+- 公告欄內容將顯示於管理介面的右上角
+
+### 站停業種設定
+- 設定暫停服務業種
+
 
 ## 啟動方式
 
@@ -40,11 +50,14 @@ http://localhost:5000/
 
 ## 重要檔案
 
-- `ssoproxymgr/Program.cs`：啟動設定、Cookie 驗證與授權
+- `ssoproxymgr/Program.cs`：啟動設定、靜態檔案、Cookie 驗證與授權、DI 註冊
+- `ssoproxymgr/Views/Shared/_Layout.cshtml`：管理介面共用版面（左側選單、右上角即時公告欄）
 - `ssoproxymgr/Controllers/AccountController.cs`：登入與登出
-- `ssoproxymgr/Controllers/ProxyController.cs`：管理頁面
-- `ssoproxymgr/Controllers/ProxyManagerApiController.cs`：設定 API
-- `ssoproxymgr/Views/Proxy/Index.cshtml`：管理介面
+- `ssoproxymgr/Controllers/HomeController.cs`、`Views/Index.cshtml`：系統總覽儀表板
+- `ssoproxymgr/Controllers/ProxyController.cs`、`Controllers/ProxyManagerApiController.cs`、`Views/Proxy/Index.cshtml`：Reverse Proxy 設定管理頁面與 API
+- `ssoproxymgr/Controllers/BulletinBoardController.cs`、`Controllers/BulletinBoardApiController.cs`、`Views/BulletinBoard/Index.cshtml`：公告欄管理頁面與 API
+- `ssoproxymgr/Controllers/StopIndustryController.cs`、`Controllers/StopIndustryApiController.cs`、`Views/StopIndustry/Index.cshtml`：站停業種設定頁面與 API
+- `ssoproxymgr/Controllers/DashboardApiController.cs`：系統總覽統計摘要 API
 - `ssoproxymgr/appsettings.json`：資料庫連線與登入設定
 
 ## 建議
