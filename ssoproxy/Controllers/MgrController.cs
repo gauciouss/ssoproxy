@@ -2,8 +2,8 @@ using gd.Util;
 using Microsoft.AspNetCore.Mvc;
 using NLog;
 using ssoproxy.Models;
-using ssoproxy.Proxy;
 using ssoproxy.Repository.Proxy;
+using ssoproxy.Services.Proxy;
 
 namespace ssoproxy.Controllers;
 
@@ -12,19 +12,16 @@ namespace ssoproxy.Controllers;
 public class MgrController : ControllerBase
 {
     private readonly IReverseProxyConfigDao _configDao;
-    private readonly DynamicProxyConfigProvider _proxyConfigProvider;
-    private readonly IConfiguration _configuration;
+    private readonly IReverseProxyConfigService _reverseProxyConfigService;
 
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public MgrController(
         IReverseProxyConfigDao configDao,
-        DynamicProxyConfigProvider proxyConfigProvider,
-        IConfiguration configuration)
+        IReverseProxyConfigService reverseProxyConfigService)
     {
         _configDao = configDao;
-        _proxyConfigProvider = proxyConfigProvider;
-        _configuration = configuration;
+        _reverseProxyConfigService = reverseProxyConfigService;
     }
 
     /// <summary>    
@@ -125,8 +122,7 @@ public class MgrController : ControllerBase
                     route.IsEnabled));
             }
 
-            var runtimeConfig = await ReverseProxySqlConfigLoader.LoadFromDatabaseAsync(_configuration);
-            _proxyConfigProvider.Update(runtimeConfig.Routes, runtimeConfig.Clusters.Values.ToList());
+            await _reverseProxyConfigService.InitializeFromDatabaseAsync();
 
             var okResult = Ok(new ReverseProxyPublishResponse
             {

@@ -34,6 +34,7 @@ public class TokenService : ITokenService
         _jweSecret = configuration.GetValue<string>("Jwe.Secret", _jweSecret);
     }
 
+
     public async Task<string?> ValidateTokenAsync(string? authHeader)
     {
         Profiler profiler = new Profiler();

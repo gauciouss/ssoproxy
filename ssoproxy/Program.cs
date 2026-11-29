@@ -1,10 +1,26 @@
 using gd.Extensions;
+using gd.Util;
 using NLog;
+using NLog.Common;
 using NLog.Web;
 using ssoproxy.Middleware;
 using ssoproxy.Proxy;
+using ssoproxy.Repository;
 using ssoproxy.Repository.Proxy;
+using ssoproxy.Services.Proxy;
 using Yarp.ReverseProxy.Configuration;
+
+var containerName = Environment.GetEnvironmentVariable("SSOPROXY_CONTAINER_NAME");
+if (Util.IsEmpty(containerName))
+{
+    containerName = "local";
+}
+
+var internalLogDir = Directory.Exists("/app/logs") ? "/app/logs" : Path.Combine(AppContext.BaseDirectory, "logs");
+
+Directory.CreateDirectory(internalLogDir);
+InternalLogger.LogFile = Path.Combine(internalLogDir, $"{containerName}-internal-nlog.{DateTimeUtil.FormatDateTime(DateTime.Now, "yyyyMMdd")}.log");
+
 var logger = LogManager.Setup().LoadConfigurationFromFile("nlog.config").GetCurrentClassLogger();
 try
 {
@@ -46,32 +62,32 @@ try
     });
     builder.Services.AddSingleton<ssoproxy.Repository.Redis.IRedisDatabase, ssoproxy.Repository.Redis.RedisDatabase>();
 
-    // 4. 註冊 SSO DAO
-    //builder.Services.AddSingleton<ssoproxy.Repository.SqlConnectionFactory>();
-    //builder.Services.AddSingleton<ssoproxy.Repository.Sso.SsoDao>();
+    // 4. 註冊資料庫與服務元件
+    builder.Services.AddSingleton<SqlConnectionFactory>();
+    builder.Services.AddSingleton<IReverseProxyConfigDao, ReverseProxyConfigDao>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.IPathValidatorService, ssoproxy.Services.Auth.PathValidatorService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ILoginService, ssoproxy.Services.Auth.LoginService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ITokenService, ssoproxy.Services.Auth.TokenService>();
 
+    // 5. 註冊 YARP 動態組態提供者與初始化服務（啟動後由 DB 載入並同步寫入 Redis）
     var dynamicProxyConfigProvider = new DynamicProxyConfigProvider();
-    try
-    {
-        var reverseProxyConfig = await ReverseProxySqlConfigLoader.LoadFromDatabaseAsync(builder.Configuration);
-        if (reverseProxyConfig.Routes.Count > 0 && reverseProxyConfig.Clusters.Count > 0)
-        {
-            dynamicProxyConfigProvider.Update(reverseProxyConfig.Routes, reverseProxyConfig.Clusters.Values.ToList());
-        }
-    }
-    catch (Exception ex)
-    {
-        logger.Warn(ex, "Unable to load reverse proxy config from SQL at startup; falling back to appsettings configuration.");
-    }
-
     builder.Services.AddSingleton(dynamicProxyConfigProvider);
     builder.Services.AddSingleton<IProxyConfigProvider>(dynamicProxyConfigProvider);
+    builder.Services.AddSingleton<IReverseProxyConfigService, ReverseProxyConfigService>();
     builder.Services.AddReverseProxy();
 
     var app = builder.Build();
+
+    try
+    {
+        var reverseProxyConfigService = app.Services.GetRequiredService<IReverseProxyConfigService>();
+        await reverseProxyConfigService.InitializeFromDatabaseAsync();
+    }
+    catch (Exception ex)
+    {
+        logger.Warn(ex, "Unable to initialize YARP reverse proxy config from DB or Redis at startup.");
+    }
+
     logger.Info("Application startup");
 
     // 靜態檔案支援 (放行 CSS/JS 等靜態資源載入)
