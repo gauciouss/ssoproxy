@@ -1,5 +1,3 @@
-using System.Net.Http;
-
 namespace ssoproxy.Proxy;
 
 public class OtherSystemProxy : IOtherSystemProxy

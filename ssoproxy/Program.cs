@@ -1,18 +1,14 @@
-using StackExchange.Redis;
-using System.Text.Json;
-using ssoproxy.Repository.Redis;
-using ssoproxy.Services;
-using ssoproxy.Proxy;
-using ssoproxy.Middleware;
-using ssoproxy.Repository.Proxy;
-using Yarp.ReverseProxy.Configuration;
 using gd.Extensions;
 using NLog;
 using NLog.Web;
-var Logger = LogManager.Setup().LoadConfigurationFromFile("nlog.config").GetCurrentClassLogger();
+using ssoproxy.Middleware;
+using ssoproxy.Proxy;
+using ssoproxy.Repository.Proxy;
+using Yarp.ReverseProxy.Configuration;
+var logger = LogManager.Setup().LoadConfigurationFromFile("nlog.config").GetCurrentClassLogger();
 try
 {
-    Logger.Info("******* Application starting *******");
+    logger.Info("******* Application starting *******");
 
     var builder = WebApplication.CreateBuilder(args);
 
@@ -39,7 +35,7 @@ try
 
     // 註冊 health check endpoint
     builder.Services.AddHealthChecks();
-        
+
     // 3. 註冊 Redis 連線 (可依實際需求調整)
     var redisConnectionString = builder.Configuration.GetConnectionString("Redis");
 
@@ -68,7 +64,7 @@ try
     }
     catch (Exception ex)
     {
-        Logger.Warn(ex, "Unable to load reverse proxy config from SQL at startup; falling back to appsettings configuration.");
+        logger.Warn(ex, "Unable to load reverse proxy config from SQL at startup; falling back to appsettings configuration.");
     }
 
     builder.Services.AddSingleton(dynamicProxyConfigProvider);
@@ -76,7 +72,7 @@ try
     builder.Services.AddReverseProxy();
 
     var app = builder.Build();
-    Logger.Info("Application startup");
+    logger.Info("Application startup");
 
     // 靜態檔案支援 (放行 CSS/JS 等靜態資源載入)
     app.UseStaticFiles();
@@ -97,19 +93,16 @@ try
 
     // 7. 註冊health check endpoint
     app.MapHealthChecks("/health").AllowAnonymous();
-    app.MapControllerRoute(
-        name: "default",
-        pattern: "{controller=Home}/{action=Index}/{id?}");
 
     app.Run();
 }
 catch (Exception ex)
 {
-    Logger.Error(ex, "Application terminated unexpectedly");
+    logger.Error(ex, "Application terminated unexpectedly");
     throw;
 }
 finally
 {
-    Logger.Info("******* Application shutting down *******");
+    logger.Info("******* Application shutting down *******");
     LogManager.Shutdown();
 }

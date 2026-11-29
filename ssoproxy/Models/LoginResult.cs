@@ -1,3 +1,4 @@
+using gd.Core;
 
 namespace ssoproxy.Models;
 

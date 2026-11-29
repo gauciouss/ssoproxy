@@ -1,10 +1,10 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Mvc;
-using ssoproxy.Models;
-using ssoproxy.Services.Auth;
 using gd.Core;
 using gd.Util;
+using Microsoft.AspNetCore.Mvc;
 using NLog;
+using ssoproxy.Models;
+using ssoproxy.Services.Auth;
 
 namespace ssoproxy.Controllers;
 
@@ -71,7 +71,7 @@ public class AuthController : ControllerBase
                 execTime: profiler.ExecutionTime);
         }
     }
-    
+
 
     /// <summary>
     /// 登出使用者，從 Redis 中移除對應的 Token。
@@ -85,7 +85,7 @@ public class AuthController : ControllerBase
         var profiler = new Profiler();
 
         try
-        {            
+        {
             var authHeader = Request.Headers.Authorization.FirstOrDefault();
             if (string.IsNullOrWhiteSpace(authHeader) && Request.Cookies.TryGetValue("sso_token", out var cookieToken))
             {
@@ -123,8 +123,8 @@ public class AuthController : ControllerBase
                 message: ex.Message,
                 execTime: profiler.ExecutionTime);
         }
-    }   
-        
+    }
+
 
     /// <summary>
     /// 取得目前 Token 對應的使用者資訊。
@@ -186,5 +186,5 @@ public class AuthController : ControllerBase
                 execTime: profiler.ExecutionTime);
         }
     }
-    
+
 }

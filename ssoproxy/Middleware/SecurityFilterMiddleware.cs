@@ -18,7 +18,7 @@ public class SecurityFilterMiddleware
     }
 
     /// <summary>
-    /// 
+    /// InvokeAsync 方法是中間件的主要邏輯，用於處理 HTTP 請求。
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
@@ -94,11 +94,11 @@ public class SecurityFilterMiddleware
             }
             catch (InvalidOperationException)
             {
-                // Some requests may not have a readable form payload; allow normal request flow to continue.                
+                // Some requests may not have a readable form payload; allow normal request flow to continue.
             }
         }
 
-        
+
         if (suspiciousInputs.Count > 0)
         {
             var fieldList = string.Join(", ", suspiciousInputs.Distinct());

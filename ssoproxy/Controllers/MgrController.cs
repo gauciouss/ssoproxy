@@ -69,7 +69,7 @@ public class MgrController : ControllerBase
                 IsEnabled = x.IsEnabled
             })
             .ToList();
-            
+
         _logger.Info(p.StopLog("Loaded current reverse proxy settings. result: {}"), config);
 
         return Ok(config);
@@ -84,7 +84,7 @@ public class MgrController : ControllerBase
     [HttpPost("publish")]
     public async Task<ActionResult<ReverseProxyPublishResponse>> Publish([FromBody] ReverseProxyConfigPayload request)
     {
-        Profiler p =new Profiler("ssoproxy.Controllers.MgrController.Publish");
+        Profiler p = new Profiler("ssoproxy.Controllers.MgrController.Publish");
         _logger.Trace(p.StartLog("Publishing reverse proxy settings..."));
         if (request is null)
         {
@@ -128,16 +128,16 @@ public class MgrController : ControllerBase
             var runtimeConfig = await ReverseProxySqlConfigLoader.LoadFromDatabaseAsync(_configuration);
             _proxyConfigProvider.Update(runtimeConfig.Routes, runtimeConfig.Clusters.Values.ToList());
 
-            var _ok = Ok(new ReverseProxyPublishResponse
+            var okResult = Ok(new ReverseProxyPublishResponse
             {
                 Success = true,
                 Message = "Reverse proxy settings published successfully.",
                 PublishedAt = DateTimeOffset.UtcNow.ToString("O")
             });
 
-            _logger.Info(p.StopLog("Reverse proxy settings published successfully. result: {}"), _ok.Value);
+            _logger.Info(p.StopLog("Reverse proxy settings published successfully. result: {}"), okResult.Value);
 
-            return _ok;
+            return okResult;
         }
         catch (Exception ex)
         {

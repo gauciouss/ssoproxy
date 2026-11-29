@@ -1,12 +1,9 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
-using NLog;
-using ssoproxy.Models;
 using gd.Core;
-using ssoproxy.Core;
 using gd.Util;
+using NLog;
+using ssoproxy.Core;
+using ssoproxy.Models;
 
 namespace ssoproxy.Services.Auth;
 
@@ -15,7 +12,7 @@ namespace ssoproxy.Services.Auth;
 /// </summary>
 public class LoginService : ILoginService
 {
-    private int TokenExpiryMinutes = 30;
+    private readonly int _tokenExpiryMinutes = 30;
     private const string DefaultJweSecret = "sso-development-jwe-secret-32-bytes";
 
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
@@ -28,7 +25,7 @@ public class LoginService : ILoginService
     {
         _tokenService = tokenService;
         _jweSecret = configuration["Jwe:Secret"] ?? DefaultJweSecret;
-        TokenExpiryMinutes = configuration.GetValue<int>("Jwe:TokenExpiryMinutes", TokenExpiryMinutes);
+        _tokenExpiryMinutes = configuration.GetValue<int>("Jwe:TokenExpiryMinutes", _tokenExpiryMinutes);
         _managerUsername = configuration["ManagerAuth:Username"] ?? "admin";
         _managerPassword = configuration["ManagerAuth:Password"] ?? "admin123";
     }
@@ -57,8 +54,8 @@ public class LoginService : ILoginService
         //var userJson = JsonSerializer.Serialize(new { Username = username, Role = "Admin" });
 
         //TODO 模擬使用者資訊，實際應從資料庫或其他來源取得
-        var userJson = JsonSerializer.Serialize(            
-            new []
+        var userJson = JsonSerializer.Serialize(
+            new[]
             {
                 new {
                     ID = "Y789000130",
@@ -70,17 +67,17 @@ public class LoginService : ILoginService
             }
         );
 
-        await _tokenService.AddTokenAsync(token, userJson, TimeSpan.FromMinutes(TokenExpiryMinutes));
+        await _tokenService.AddTokenAsync(token, userJson, TimeSpan.FromMinutes(_tokenExpiryMinutes));
 
         var result = new LoginResult
         {
             Success = true,
             Token = token,
             Idno = idno,
-            ExpiresInMinutes = TokenExpiryMinutes
+            ExpiresInMinutes = _tokenExpiryMinutes
         };
 
-        _logger.Info(profiler.StopLog("User {Idno} authenticated successfully. Token: {Token}, ExpiresInMinutes: {ExpiresInMinutes}"), idno, token, TokenExpiryMinutes);
+        _logger.Info(profiler.StopLog("User {Idno} authenticated successfully. Token: {Token}, ExpiresInMinutes: {ExpiresInMinutes}"), idno, token, _tokenExpiryMinutes);
 
         return result;
     }
