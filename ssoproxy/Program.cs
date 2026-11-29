@@ -1,31 +1,43 @@
-using StackExchange.Redis;
-using System.Text.Json;
-using ssoproxy.Repository.Redis;
-using ssoproxy.Services;
-using ssoproxy.Proxy;
-using ssoproxy.Middleware;
 using gd.Extensions;
+using gd.Util;
 using NLog;
+using NLog.Common;
 using NLog.Web;
+using ssoproxy.Middleware;
+using ssoproxy.Proxy;
+using ssoproxy.Repository;
+using ssoproxy.Repository.Proxy;
+using ssoproxy.Services.Proxy;
+using Yarp.ReverseProxy.Configuration;
 
-var builder = WebApplication.CreateBuilder(args);
-
-// 配置結構化 JSON Log
-builder.Logging.ClearProviders();
-builder.Logging.AddJsonConsole(options =>
+var containerName = Environment.GetEnvironmentVariable("SSOPROXY_CONTAINER_NAME");
+if (Util.IsEmpty(containerName))
 {
-    options.IncludeScopes = true;
-    options.TimestampFormat = "yyyy-MM-dd HH:mm:ss ";
-});
+    containerName = "local";
+}
 
-// 啟用 NLog 作為 host 日誌提供者，必須在 ASP.NET Core host 建立後執行，
-// 才能讓 NLog.Web.AspNetCore 的 aspnet-request / aspnet-user-identity 等 layout renderer 正常註冊
-builder.Host.UseNLog();
+var internalLogDir = Directory.Exists("/app/logs") ? "/app/logs" : Path.Combine(AppContext.BaseDirectory, "logs");
 
-var Logger = LogManager.GetCurrentClassLogger();
+Directory.CreateDirectory(internalLogDir);
+InternalLogger.LogFile = Path.Combine(internalLogDir, $"{containerName}-internal-nlog.{DateTimeUtil.FormatDateTime(DateTime.Now, "yyyyMMdd")}.log");
+
+var logger = LogManager.Setup().LoadConfigurationFromFile("nlog.config").GetCurrentClassLogger();
 try
 {
-    Logger.Info("******* Application starting *******");
+    logger.Info("******* Application starting *******");
+
+    var builder = WebApplication.CreateBuilder(args);
+
+    // 配置結構化 JSON Log
+    builder.Logging.ClearProviders();
+    builder.Logging.AddJsonConsole(options =>
+    {
+        options.IncludeScopes = true;
+        options.TimestampFormat = "yyyy-MM-dd HH:mm:ss ";
+    });
+
+    // 啟用 NLog 作為 host 日誌提供者
+    builder.Host.UseNLog();
 
     // Add services to the container.
     builder.Services.AddControllersWithViews();
@@ -39,7 +51,7 @@ try
 
     // 註冊 health check endpoint
     builder.Services.AddHealthChecks();
-        
+
     // 3. 註冊 Redis 連線 (可依實際需求調整)
     var redisConnectionString = builder.Configuration.GetConnectionString("Redis");
 
@@ -50,20 +62,33 @@ try
     });
     builder.Services.AddSingleton<ssoproxy.Repository.Redis.IRedisDatabase, ssoproxy.Repository.Redis.RedisDatabase>();
 
-    // 4. 註冊 SSO DAO
-    //builder.Services.AddSingleton<ssoproxy.Repository.SqlConnectionFactory>();
-    //builder.Services.AddSingleton<ssoproxy.Repository.Sso.SsoDao>();
-
-    // 5. 註冊 Auth 相關服務
+    // 4. 註冊資料庫與服務元件
+    builder.Services.AddSingleton<SqlConnectionFactory>();
+    builder.Services.AddSingleton<IReverseProxyConfigDao, ReverseProxyConfigDao>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.IPathValidatorService, ssoproxy.Services.Auth.PathValidatorService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ILoginService, ssoproxy.Services.Auth.LoginService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ITokenService, ssoproxy.Services.Auth.TokenService>();
 
-    // 5. 註冊 YARP Reverse Proxy
-    builder.Services.AddReverseProxy().LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
+    // 5. 註冊 YARP 動態組態提供者與初始化服務（啟動後由 DB 載入並同步寫入 Redis）
+    var dynamicProxyConfigProvider = new DynamicProxyConfigProvider();
+    builder.Services.AddSingleton(dynamicProxyConfigProvider);
+    builder.Services.AddSingleton<IProxyConfigProvider>(dynamicProxyConfigProvider);
+    builder.Services.AddSingleton<IReverseProxyConfigService, ReverseProxyConfigService>();
+    builder.Services.AddReverseProxy();
 
     var app = builder.Build();
-    Logger.Info("Application startup");
+
+    try
+    {
+        var reverseProxyConfigService = app.Services.GetRequiredService<IReverseProxyConfigService>();
+        await reverseProxyConfigService.InitializeFromDatabaseAsync();
+    }
+    catch (Exception ex)
+    {
+        logger.Warn(ex, "Unable to initialize YARP reverse proxy config from DB or Redis at startup.");
+    }
+
+    logger.Info("Application startup");
 
     // 靜態檔案支援 (放行 CSS/JS 等靜態資源載入)
     app.UseStaticFiles();
@@ -84,19 +109,16 @@ try
 
     // 7. 註冊health check endpoint
     app.MapHealthChecks("/health").AllowAnonymous();
-    app.MapControllerRoute(
-        name: "default",
-        pattern: "{controller=Home}/{action=Index}/{id?}");
 
     app.Run();
 }
 catch (Exception ex)
 {
-    Logger.Error(ex, "Application terminated unexpectedly");
+    logger.Error(ex, "Application terminated unexpectedly");
     throw;
 }
 finally
 {
-    Logger.Info("******* Application shutting down *******");
+    logger.Info("******* Application shutting down *******");
     LogManager.Shutdown();
 }

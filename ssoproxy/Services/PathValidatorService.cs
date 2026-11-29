@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Configuration;
 using System.Text.RegularExpressions;
 
 namespace ssoproxy.Services.Auth;
@@ -6,12 +5,12 @@ namespace ssoproxy.Services.Auth;
 public class PathValidatorService : IPathValidatorService
 {
     private readonly List<Regex> _whitelistRegexList;
-    
+
     // 登入頁面與提交請求的綠色通道路徑
     private static readonly string[] SsoLoginPaths = new[]
     {
         "/Home/SsoLogin",
-        "/Home/SubmitSsoLogin",        
+        "/Home/SubmitSsoLogin",
         "/Login/SubmitSsoLogin",
         "/api/Token",
         "/api/Token/"

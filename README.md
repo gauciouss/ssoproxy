@@ -1,6 +1,6 @@
 # SSO Proxy
 
-以 .NET 8、Redis Sentinel 與 YARP 建置的 SSO 邊緣代理 PoC。系統在受保護網站前集中處理登入、Token 驗證與請求轉發，Target Web 不需要自行實作完整的登入流程。
+以 .NET 10、Redis Sentinel 與 YARP 建置的 SSO 邊緣代理 PoC。系統在受保護網站前集中處理登入、Token 驗證與請求轉發，Target Web 不需要自行實作完整的登入流程。
 
 > 本文件描述目前原始碼與 Docker Compose 的實際行為。較早期的設計草稿可參考 [ssoproxy/README.md](ssoproxy/README.md)。
 
@@ -19,6 +19,8 @@
 
 - [SA：系統架構](#sa系統架構)
 - [SD：軟體設計與請求流程](#sd軟體設計與請求流程)
+- [ssoproxymgr SA：管理後台系統架構](#ssoproxymgr-sa管理後台系統架構)
+- [ssoproxymgr SD：管理後台軟體設計與流程](#ssoproxymgr-sd管理後台軟體設計與流程)
 - [啟動與測試](#啟動與測試)
 - [目前限制與注意事項](#目前限制與注意事項)
 
@@ -212,13 +214,203 @@ sequenceDiagram
 | `GET/任意` | `test1.gd.com/*` | 經驗證後轉發到 target-web1。 |
 | `GET/任意` | `test2.gd.com/*` | 經驗證後轉發到 target-web2。 |
 
+## ssoproxymgr SA：管理後台系統架構
+
+### 系統定位
+
+`ssoproxymgr` 是以 .NET 10 ASP.NET Core MVC 建置的獨立管理後台，與 `ssoproxy` 執行期代理節點分離，主要負責：
+
+1. 提供管理員帳號登入驗證，並以 `HttpSession` 與 Cookie 管理登入狀態與過期控管。
+2. 維護 SQL Server 中的 Reverse Proxy 路由設定（Clusters、Destinations、Routes），支援檢視 JSON 與手動發佈至 `ssoproxy` 熱更新 YARP Runtime Config。
+3. 提供系統公告欄管理（CRUD 與上下架排程），並將上架中公告即時顯示於管理介面右上角。
+4. 提供暫停服務業種（站停業種）設定與時間區間管理。
+5. 提供系統總覽儀表板，彙整 Proxy 啟用狀態、有效公告與進行中的暫停服務業種。
+
+### 系統拓撲與整合關係
+
+```mermaid
+flowchart LR
+    Admin["管理員瀏覽器"]
+    Mgr["ssoproxymgr<br/>ASP.NET Core MVC + Purple Admin"]
+    Session["HttpSession<br/>DistributedMemoryCache"]
+    Sql["SQL Server (MSSQL)<br/>proxy_* / bulletin_board / stop_industry"]
+    Proxy["ssoproxy<br/>/api/Auth/token<br/>/api/Mgr/publish"]
+
+    Admin --> Mgr
+    Mgr <--> Session
+    Mgr <--> Sql
+    Mgr -->|"登入取 Token / 發佈 YARP 設定"| Proxy
+    Proxy -.->|"讀取最新 Proxy 設定"| Sql
+```
+
+### 分層架構與元件責任
+
+| 層級 | 元件 | 實作位置 | 責任 |
+| --- | --- | --- | --- |
+| Host 與管線 | 應用程式進入點 | [ssoproxymgr/Program.cs](ssoproxymgr/Program.cs) | 註冊 MVC、HttpSession、Cookie Auth、全域 `SessionAuthorizeFilter`、DAO 與 Service。 |
+| 驗證守門 | Session 檢查 Filter | [SessionAuthorizeFilter.cs](ssoproxymgr/Filters/SessionAuthorizeFilter.cs) | 攔截所有非 `AccountController` 且未標記 `[AllowAnonymous]` 的請求，檢查 `HttpSession` 登入狀態，過期時導向登入頁或回傳 `401`。 |
+| 驗證模型 | 登入 Session 模型 | [LoginUserSession.cs](ssoproxymgr/Models/LoginUserSession.cs) | 定義 `LoginUserSession` 與 `HttpSessionExtensions`（`SetLoginUser`、`GetLoginUser`、`ClearLoginUser`）。 |
+| 頁面控制器 | 帳號與各功能頁面 | [AccountController.cs](ssoproxymgr/Controllers/AccountController.cs)<br/>[HomeController.cs](ssoproxymgr/Controllers/HomeController.cs)<br/>[ProxyController.cs](ssoproxymgr/Controllers/ProxyController.cs)<br/>[BulletinBoardController.cs](ssoproxymgr/Controllers/BulletinBoardController.cs)<br/>[StopIndustryController.cs](ssoproxymgr/Controllers/StopIndustryController.cs) | 處理登入／登出與系統總覽（`/`、`/index`）、Reverse Proxy、公告欄管理、站停業種設定等畫面。 |
+| API 控制器 | 後台 REST API | [DashboardApiController.cs](ssoproxymgr/Controllers/DashboardApiController.cs)<br/>[ProxyManagerApiController.cs](ssoproxymgr/Controllers/ProxyManagerApiController.cs)<br/>[BulletinBoardApiController.cs](ssoproxymgr/Controllers/BulletinBoardApiController.cs)<br/>[StopIndustryApiController.cs](ssoproxymgr/Controllers/StopIndustryApiController.cs) | 提供前端 AJAX 呼叫的總覽摘要、Reverse Proxy 設定儲存／發佈、公告欄 CRUD、站停業種 CRUD API。 |
+| 商業邏輯層 | Services | [ReverseProxyManagerService.cs](ssoproxymgr/Services/ReverseProxyManagerService.cs)<br/>[BulletinBoardService.cs](ssoproxymgr/Services/BulletinBoardService.cs)<br/>[StopIndustryService.cs](ssoproxymgr/Services/StopIndustryService.cs) | 執行欄位驗證、資料模型轉換、呼叫 DAO 寫入 SQL Server，以及呼叫 `ssoproxy` 發佈 API。 |
+| 資料存取層 | Repository / DAO | [SqlConnectionFactory.cs](ssoproxymgr/Repository/SqlConnectionFactory.cs)<br/>[ReverseProxyConfigDao.cs](ssoproxymgr/Repository/Proxy/ReverseProxyConfigDao.cs)<br/>[BulletinBoardDao.cs](ssoproxymgr/Repository/BulletinBoard/BulletinBoardDao.cs)<br/>[StopIndustryDao.cs](ssoproxymgr/Repository/StopIndustry/StopIndustryDao.cs) | 透過 `Microsoft.Data.SqlClient` 執行參數化 SQL，操作 SQL Server 資料表。 |
+| 前端介面 | 共用版面與功能頁 | [_Layout.cshtml](ssoproxymgr/Views/Shared/_Layout.cshtml)<br/>[Index.cshtml](ssoproxymgr/Views/Index.cshtml)<br/>[Proxy/Index.cshtml](ssoproxymgr/Views/Proxy/Index.cshtml)<br/>[BulletinBoard/Index.cshtml](ssoproxymgr/Views/BulletinBoard/Index.cshtml)<br/>[StopIndustry/Index.cshtml](ssoproxymgr/Views/StopIndustry/Index.cshtml)<br/>[Login.cshtml](ssoproxymgr/Views/Account/Login.cshtml) | 採用 Purple Admin 模板，提供左側功能選單、右上角即時公告欄與各模組管理介面。 |
+| 日誌與效能追蹤 | Profiler 與 NLog | [Profiler.cs](gd/Util/Profiler.cs)<br/>[ssoproxymgr/nlog.config](ssoproxymgr/nlog.config) | 統一紀錄所有方法進入、回傳與例外時的參數、回傳值與執行耗時（`EXEC_TIME`）。 |
+
+### 資料表設計總覽（SQL Server）
+
+完整 DDL 與欄位中文說明位於 [database-config/schema.sql](database-config/schema.sql)：
+
+| 資料表 | 主鍵 | 用途 |
+| --- | --- | --- |
+| `dbo.proxy_cluster` | `cluster_id` | Reverse Proxy 叢集基本設定與啟用狀態。 |
+| `dbo.proxy_destination` | `destination_id`（Identity） | 各叢集對應的後端目標節點位址（FK 關聯 `proxy_cluster.cluster_id`）。 |
+| `dbo.proxy_route` | `route_name` | YARP 路由規則、排序權重（`route_order`）、`match_path` 與 `match_hosts`。 |
+| `dbo.bulletin_board` | `serial_no`（Identity） | 系統公告標題、內容、啟用狀態與上下架時間（`starttime`、`endtime`）。 |
+| `dbo.stop_industry` | `industry_id` | 暫停服務業種代碼、名稱、啟用狀態與暫停起訖時間（`starttime`、`endtime`）。 |
+
+## ssoproxymgr SD：管理後台軟體設計與流程
+
+### Middleware 與 Filter 處理順序
+
+`ssoproxymgr/Program.cs` 建立的請求處理管線順序如下：
+
+```text
+UseStaticFiles
+    -> UseRouting
+        -> UseSession（Cookie: ssoproxymgr.session，預設 IdleTimeout 30 分鐘）
+            -> UseAuthentication（Cookie: ssoproxymgr.auth）
+                -> UseAuthorization
+                    -> SessionAuthorizeFilter（檢查 HttpSession 內登入資訊）
+                        -> MVC Views / REST API Controllers
+```
+
+### 登入與 HttpSession 過期檢查流程
+
+```mermaid
+sequenceDiagram
+    participant B as "管理員瀏覽器"
+    participant AC as "AccountController"
+    participant S as "HttpSession"
+    participant P as "ssoproxy API"
+    participant F as "SessionAuthorizeFilter"
+    participant C as "其他 Controllers"
+
+    Note over B,P: 階段一：登入並寫入 HttpSession
+    B->>AC: POST /Account/Login（帳密）
+    AC->>AC: 比對 appsettings.json ManagerAuth 帳密
+    opt 非 development 環境
+        AC->>P: POST /api/Auth/token
+        P-->>AC: 回傳 SsoproxyAccessToken
+    end
+    AC->>AC: SignInAsync 寫入 Cookie（ssoproxymgr.auth）
+    AC->>S: SetLoginUser（SSOPROXYMGR_LOGIN_USER）
+    AC-->>B: 302 LocalRedirect 至 /index（或有效 returnUrl）
+
+    Note over B,C: 階段二：進入其他 Controller 檢查 Session
+    B->>F: 存取 /index、/Proxy、/BulletinBoard、/StopIndustry 或 /api/*
+    F->>S: GetLoginUser()
+    alt Session 有效
+        F->>C: 放行執行目標 Action
+        C-->>B: 回傳頁面或 API JSON
+    else Session 不存在或已過期
+        F->>F: 若仍持有 Auth Cookie 則執行 SignOutAsync
+        alt 為 /api/* 請求
+            F-->>B: 401 Unauthorized（前端自動導向 /Account/Login）
+        else 為一般 MVC 頁面請求
+            F-->>B: 302 Redirect 至 /Account/Login?returnUrl=...
+        end
+    end
+```
+
+### Reverse Proxy 設定儲存與發佈流程
+
+```mermaid
+sequenceDiagram
+    participant UI as "Proxy/Index.cshtml"
+    participant API as "ProxyManagerApiController"
+    participant SVC as "ReverseProxyManagerService"
+    participant DAO as "ReverseProxyConfigDao"
+    participant DB as "SQL Server"
+    participant Proxy as "ssoproxy /api/Mgr/publish"
+
+    UI->>API: GET /api/proxy/config
+    API->>SVC: LoadCurrentConfigAsync()
+    SVC->>DAO: 查詢 Clusters / Destinations / Routes
+    DAO->>DB: SELECT proxy_cluster / proxy_destination / proxy_route
+    DB-->>UI: 回傳 JSON 並渲染可編輯表格
+
+    UI->>API: POST /api/proxy/save 或 /api/proxy/publish
+    API->>SVC: SaveConfigAsync / PublishAsync
+    SVC->>DAO: 依序 Upsert Cluster / Destination / Route
+    DAO->>DB: INSERT / UPDATE
+    opt 選擇發佈（Publish）
+        SVC->>SVC: 優先由 HttpSession 取得 SsoproxyAccessToken
+        SVC->>Proxy: POST /api/Mgr/publish（Bearer Token + Payload）
+        Proxy-->>SVC: 更新 YARP Runtime Config 並回傳結果
+    end
+    SVC-->>UI: 回傳儲存／發佈狀態
+```
+
+### 公告欄與站停業種設計要點
+
+- **公告欄管理與右上角連動**：
+  - 管理頁透過 `GET/POST/PUT/DELETE /api/bulletin` 維護 `dbo.bulletin_board`，並依目前時間與啟用狀態自動標記為「上架中」、「排程中」、「已過期」或「已停用」。
+  - 共用版面 `_Layout.cshtml` 於頁面載入時呼叫 `GET /api/bulletin/active`（條件：`is_enabled = 1 AND starttime <= @now AND endtime >= @now`）呈現於右上角公告欄；公告管理頁完成異動後會呼叫 `window.refreshHeaderBulletins()` 即時更新右上角內容。
+- **站停業種設定**：
+  - 透過 `GET/POST/PUT/DELETE /api/stop-industry` 維護 `dbo.stop_industry`，支援業種 Upsert、快速切換啟用／停用、刪除與狀態篩選（暫停中／排程中／已結束／已停用）。
+- **系統總覽**：
+  - 透過 `GET /api/dashboard/summary` 彙整 Reverse Proxy、公告欄與站停業種統計；各區塊獨立容錯，單一資料表異常時不影響其他區塊顯示。
+
+### ssoproxymgr 主要端點
+
+| Method | Path | 說明 |
+| --- | --- | --- |
+| `GET` / `POST` | `/Account/Login` | 顯示登入頁與驗證帳密，成功後寫入 `HttpSession` 並導向 `/index`。 |
+| `GET` | `/Account/Logout` | 清除 `HttpSession` 與驗證 Cookie 並導回登入頁。 |
+| `GET` | `/`、`/index` | 系統總覽儀表板。 |
+| `GET` | `/Proxy` | Reverse Proxy 設定管理頁面（含檢視 JSON、儲存與發佈）。 |
+| `GET` | `/BulletinBoard` | 公告欄管理頁面。 |
+| `GET` | `/StopIndustry` | 站停業種設定頁面。 |
+| `GET` | `/api/dashboard/summary` | 取得總覽頁統計摘要。 |
+| `GET` | `/api/proxy/config` | 讀取資料庫內 Reverse Proxy 設定。 |
+| `POST` | `/api/proxy/save` | 將 Reverse Proxy 設定寫入 SQL Server。 |
+| `POST` | `/api/proxy/publish` | 寫入 SQL Server 並呼叫 `ssoproxy` 更新 YARP Runtime Config。 |
+| `GET` / `POST` | `/api/bulletin` | 查詢全部公告／新增公告。 |
+| `GET` | `/api/bulletin/active` | 查詢目前上架中的有效公告（供右上角公告欄顯示）。 |
+| `PUT` / `DELETE` | `/api/bulletin/{serialNo}` | 編輯／刪除指定編號公告。 |
+| `GET` / `POST` | `/api/stop-industry` | 查詢全部站停業種／新增或更新站停業種。 |
+| `PUT` / `DELETE` | `/api/stop-industry/{industryId}` | 更新／刪除指定業種代碼設定。 |
+
+### 日誌與效能追蹤設計
+
+- `ssoproxymgr` 全專案所有 Controller、Filter、Service、Repository 與 Session 擴充方法皆整合 `gd.Util.Profiler` 與 `NLog`：
+  - **方法進入**：第一行建立 `Profiler("<完整類別與方法名稱>")`，以 `Trace` 層級呼叫 `profiler.StartLog(...)` 紀錄起始時間與傳入參數。
+  - **方法結束（`return` 前）**：以 `Info` 層級呼叫 `profiler.StopLog(...)` 紀錄傳入參數、回傳值與執行耗時（`EXEC_TIME`）。
+  - **例外發生（`catch`）**：以 `Error` 層級呼叫 `_logger.Error(ex, profiler.StopLog(...), ...)` 紀錄例外堆疊與傳入參數。
+- **敏感資訊保護**：登入密碼以 `***` 遮罩、Token 僅紀錄存在與長度、資料庫連線僅紀錄連線名稱與資料庫名稱，不輸出連線字串密碼。
+
 ## 啟動與測試
+
+### 啟動 SSO Proxy PoC（Docker Compose）
 
 ```bash
 docker compose up -d --build
 docker compose ps
 docker compose logs -f sso-poc-proxy1
 ```
+
+### 啟動 ssoproxymgr 管理後台（本機開發）
+
+1. 先於 SQL Server 執行 [database-config/schema.sql](database-config/schema.sql) 建立相關資料表。
+2. 確認 [ssoproxymgr/appsettings.json](ssoproxymgr/appsettings.json) 內的 `ConnectionStrings:MSSQL`、`SsoproxyApiBaseUrl`、`ManagerAuth`（以及可選的 `Session:IdleTimeoutMinutes`）。
+3. 啟動服務：
+
+```bash
+dotnet run --project ssoproxymgr/ssoproxymgr.csproj
+```
+
+4. 開啟瀏覽器進入 `http://localhost:5000/`（未登入將自動導向 `/Account/Login`）。
 
 對外入口預設為 `http://localhost`。若使用 Host-based YARP 路由，先將下列網域指向本機：
 
@@ -350,7 +542,9 @@ docker compose logs -f sso-poc-proxy1
 ## 相關文件
 
 - [ssoproxy/README.md](ssoproxy/README.md)：SSO Proxy 既有系統設計草稿。
+- [ssoproxymgr/README.md](ssoproxymgr/README.md)：管理後台操作與啟動說明。
 - [ssoproxy/appsettings.json](ssoproxy/appsettings.json)：YARP、Redis、MySQL 與白名單設定。
+- [ssoproxymgr/appsettings.json](ssoproxymgr/appsettings.json)：管理後台資料庫連線、登入帳密與 `ssoproxy` API 位址設定。
 - [docker-compose.yml](docker-compose.yml)：本機 PoC 服務拓撲。
-- [database-config/schema.sql](database-config/schema.sql)：資料庫 Schema。
+- [database-config/schema.sql](database-config/schema.sql)：資料庫 Schema 與欄位中文說明。
 

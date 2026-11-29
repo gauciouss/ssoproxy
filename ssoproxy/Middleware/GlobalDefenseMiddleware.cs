@@ -1,10 +1,9 @@
-using NLog;
-using ssoproxy.Services;
-using ssoproxy.Services.Auth;
-using ssoproxy.Repository.Redis;
-using gd.Util;
 using gd.Core;
+using gd.Util;
+using NLog;
 using ssoproxy.Core;
+using ssoproxy.Repository.Redis;
+using ssoproxy.Services.Auth;
 
 namespace ssoproxy.Middleware
 {
@@ -23,19 +22,22 @@ namespace ssoproxy.Middleware
     public class GlobalDefenseMiddleware
     {
         private readonly RequestDelegate _next;
-        private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+        private static readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
         private IRedisDatabase _redisDatabase;
 
         private ITokenService _tokenService;
 
-        public GlobalDefenseMiddleware(RequestDelegate next, IRedisDatabase redisDatabase, ITokenService tokenService)
+        private IConfiguration _configuration;
+
+        public GlobalDefenseMiddleware(RequestDelegate next, IRedisDatabase redisDatabase, ITokenService tokenService, IConfiguration configuration)
         {
             _next = next;
             _redisDatabase = redisDatabase;
             _tokenService = tokenService;
-        }   
-        
+            _configuration = configuration;
+        }
+
 
         /// <summary>
         /// 調用中间件逻辑
@@ -43,7 +45,6 @@ namespace ssoproxy.Middleware
         /// </summary>
         /// <param name="context"></param>
         /// <returns></returns> <summary>
-        /// 
         /// </summary>
         /// <param name="context"></param>
         /// <returns></returns>
@@ -52,44 +53,73 @@ namespace ssoproxy.Middleware
             var profiler = new Profiler();
             string traceId = context.TraceIdentifier;
             string requestPath = context.Request.Path.Value ?? string.Empty;
-            Logger.Trace(profiler.StartLog("Processing request. TraceId: {0}, path: {1}"), traceId, requestPath);   
+            _logger.Trace(profiler.StartLog("Processing request. TraceId: {0}, path: {1}"), traceId, requestPath);
             try
             {
                 var pathValidator = context.RequestServices.GetRequiredService<IPathValidatorService>();
 
                 if (pathValidator.IsBypassable(requestPath))
                 {
-                    Logger.Info(profiler.StopLog("Request processing completed successfully. TraceId: {0}, path: {1}"), traceId, requestPath);
+                    _logger.Info(profiler.StopLog("Request processing completed successfully. TraceId: {0}, path: {1}"), traceId, requestPath);
                     await _next(context);
                     return;
                 }
 
-                var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
-                Logger.Debug("authHeader: {0}", authHeader);
+                // 取得 bypass ip，不用驗證 token
+                string? bypassIP = _configuration["BypassIP"];
+                string clientIP = HttpUtil.GetClientIp(context);
+                _logger.Debug("client ip: {0}", clientIP);
+                if (!Util.IsEmpty(bypassIP) && bypassIP!.IndexOf(clientIP) >= 0)
+                {
+                    _logger.Info("clientIP: {0} in ByPassIP: {1}", clientIP, bypassIP);
+                    await _next(context);
+                    return;
+                }
 
-                if (string.IsNullOrEmpty(authHeader) && context.Request.Cookies.TryGetValue("sso_token", out var cookieToken))
+
+                var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
+                if (Util.IsEmpty(authHeader) &&
+                    context.Request.Cookies.TryGetValue("sso_token", out var cookieToken) &&
+                    !Util.IsEmpty(cookieToken))
                 {
                     authHeader = $"Bearer {cookieToken}";
                 }
 
-                
+                _logger.Debug("authHeader: {0}", authHeader);
 
-                if (string.IsNullOrEmpty(authHeader))
+                if (Util.IsEmpty(authHeader))
                 {
                     var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
                     var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
 
-                    Logger.Info(profiler.StopLog("[SSO_MISSING_TOKEN] TraceId: {0}, request has no authentication token; redirecting to the SSO login page, returnUrl={1}"), traceId, returnUrl);
+                    _logger.Info(profiler.StopLog("[SSO_MISSING_TOKEN] TraceId: {0}, request has no authentication token; redirecting to the SSO login page, returnUrl={1}"), traceId, returnUrl);
                     context.Response.Redirect(loginUrl);
                     return;
                 }
-                
-                string? userJson = await _tokenService.ValidateTokenAsync(authHeader);
-                Logger.Debug("userJson: {0}", userJson);
 
-                if (!string.IsNullOrEmpty(userJson))
-                {                    
-                    Logger.Info(profiler.StopLog("Request processing completed successfully. TraceId: {0}, path: {1}"), traceId, requestPath);
+                string? userJson;
+                try
+                {
+                    userJson = await _tokenService.ValidateTokenAsync(authHeader);
+                }
+                catch (GDException ex) when (
+                    string.Equals(ex.ErrorCode, SsoProxyCode.InvalidToken.Code, StringComparison.Ordinal) ||
+                    string.Equals(ex.ErrorCode, SsoProxyCode.TokenExpired.Code, StringComparison.Ordinal))
+                {
+                    var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
+                    var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
+
+                    _logger.Info(profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, token validation failed ({1}); redirecting to the SSO login page, returnUrl={2}"), traceId, ex.Message, returnUrl);
+                    context.Response.Redirect(loginUrl);
+                    return;
+                }
+
+                if (!Util.IsEmpty(userJson))
+                {
+                    context.Request.Headers.Remove("Authorization");
+                    context.Request.Headers["X-User-Info"] = userJson;
+
+                    _logger.Info(profiler.StopLog("[SSO_AUTH_SUCCESS] TraceId: {0}, path: {1}"), traceId, requestPath);
                     await _next(context);
                 }
                 else
@@ -97,18 +127,18 @@ namespace ssoproxy.Middleware
                     var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
                     var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
 
-                    Logger.Info(profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, token expired or not found; redirecting to the SSO login page, returnUrl={1}"), traceId, returnUrl);
+                    _logger.Info(profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, token expired or not found; redirecting to the SSO login page, returnUrl={1}"), traceId, returnUrl);
                     context.Response.Redirect(loginUrl);
                 }
-            }                        
-            catch (Exception ex) when (ex is not GDException)
+            }
+            catch (Exception ex)
             {
-                Logger.Error(profiler.StopLog("[SSO_GLOBAL_ERROR] TraceId: {0}, unexpected error occurred, exception: {1}"), traceId, ex.ToString());
+                _logger.Error(profiler.StopLog("[SSO_GLOBAL_ERROR] TraceId: {0}, unexpected error occurred, exception: {1}"), traceId, ex.ToString());
                 /*context.Response.StatusCode = 500;
                 context.Response.ContentType = "text/plain";
-                await context.Response.WriteAsync($"Internal Server Error: {ex.Message}");*/                                
+                await context.Response.WriteAsync($"Internal Server Error: {ex.Message}");*/
                 context.Response.Redirect("/Home/Error");
-            }                        
+            }
         }
     }
 }

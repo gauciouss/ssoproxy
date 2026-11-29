@@ -1,12 +1,8 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using gd.Core;
 
 namespace ssoproxy.Core
 {
-    public class SsoProxyCode: gd.Core.GDExCode
+    public class SsoProxyCode : gd.Core.GDExCode
     {
         public static readonly GDExCode InvalidToken = new("SSO-001", "無效的Token");
         public static readonly GDExCode UnauthorizedPath = new("SSO-002", "未註冊的路徑，請求被拒絕");
@@ -20,6 +16,6 @@ namespace ssoproxy.Core
         public static readonly GDExCode RedisConnectionError = new("SSO-006", "Redis 連線異常，請稍後再試");
 
         public static readonly GDExCode MissingCredentials = new("SSO-007", "帳號或密碼為空，請輸入有效的帳號與密碼");
-        
+
     }
 }

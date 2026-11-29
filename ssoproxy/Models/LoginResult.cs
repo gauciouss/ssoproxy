@@ -1,3 +1,4 @@
+using gd.Core;
 
 namespace ssoproxy.Models;
 
@@ -9,7 +10,7 @@ public class LoginResult
     public bool Success { get; set; }
     public string? Token { get; set; }
     public string? ErrorMessage { get; set; }
-    public string Username { get; set; } = string.Empty;
+    public string Idno { get; set; } = string.Empty;
     public int ExpiresInMinutes { get; set; } = 30;
 
     public static implicit operator LoginResult(ResponseEntity v)

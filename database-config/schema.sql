@@ -1,23 +1,170 @@
--- MSSQL 2022
-CREATE TABLE SSO_PROXY_TARGET (     
-    HOST_ID VARCHAR(50) PRIMARY KEY,   -- HOST_ID 為主鍵，唯一標識每個目標主機
-    HOST VARCHAR(MAX) UNIQUE NOT NULL, -- HOST 為目標主機的域名或 IP 地址，必須唯一且不可為空
-    REVERSE_PROXY_HOST VARCHAR(MAX) NOT NULL,  -- REVERSE_PROXY_HOST 為反向代理的主機名稱或 IP 地址，必須不可為空
-    ORDER_NO INT NOT NULL, -- ORDER 為目標主機的排序，用於決定請求的處理順序
-    SYSTEM_NAME NVARCHAR(MAX) NOT NULL, -- SYSTEM_NAME 為目標主機所屬的系統名稱
-    IS_TERMINATED BOOLEAN DEFAULT TRUE, -- 設定預設值為 TRUE，表示預設情況下該目標是受保護的，會檢查 SSO Token是否合法；FALSE則不會檢查 SSO Token是否合法，直接允許訪問
-    IS_ENABLED BOOLEAN DEFAULT TRUE, -- 設定預設值為 TRUE，表示預設情況下該目標是啟用的；FALSE則表示該目標是停用的
-    CREATED_AT TIMESTAMP,
-    UPDATED_AT TIMESTAMP
+-- SQLBook: Code
+-- Active: 1794891661841@@172.16.229.128@1433@sso
+-- Reverse Proxy 設定資料表（SQL Server / MSSQL）
+CREATE TABLE dbo.proxy_cluster (
+    cluster_id NVARCHAR(128) NOT NULL PRIMARY KEY,                                          -- 叢集代碼（主鍵）
+    cluster_name NVARCHAR(128) NULL,                                                        -- 叢集顯示名稱
+    is_enabled BIT NOT NULL CONSTRAINT DF_proxy_cluster_is_enabled DEFAULT (1),             -- 是否啟用（1=啟用、0=停用）
+    created_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_cluster_created_at DEFAULT (SYSUTCDATETIME()), -- 建立時間（UTC）
+    updated_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_cluster_updated_at DEFAULT (SYSUTCDATETIME())  -- 最後更新時間（UTC）
 );
 
--- 免驗證白名單表格，存放不需要驗證 SSO Token 的路徑， 例如 /health、/metrics、/js 等，這些路徑通常是用於監控或健康檢查的，不需要進行 SSO 驗證
-CREATE TABLE SSO_WHITE_FILTER (
-    HOST_ID VARCHAR(50) PRIMARY KEY, -- HOST_ID 為主鍵，唯一標識每個目標主機
-    WHITE_LIST_ID INT IDENTITY(1,1) PRIMARY KEY, -- WHITE_LIST_ID 為主鍵，唯一標識每個白名單條目
-    FILTER_PATH VARCHAR(MAX) NOT NULL,  -- FILTER_PATH 為不需要驗證 SSO Token 的路徑，必須不可為空
-    CREATED_AT TIMESTAMP,
-    UPDATED_AT TIMESTAMP,
-    FOREIGN KEY (HOST_ID) REFERENCES SSO_PROXY_TARGET(HOST_ID) ON DELETE CASCADE
+CREATE TABLE dbo.proxy_destination (
+    destination_id INT IDENTITY(1,1) NOT NULL PRIMARY KEY,                                      -- 目標流水號（自動遞增主鍵）
+    cluster_id NVARCHAR(128) NOT NULL,                                                          -- 所屬叢集代碼
+    destination_name NVARCHAR(128) NOT NULL,                                                    -- 目標節點名稱
+    destination_address NVARCHAR(500) NOT NULL,                                                 -- 後端目標網址
+    is_enabled BIT NOT NULL CONSTRAINT DF_proxy_destination_is_enabled DEFAULT (1),             -- 是否啟用（1=啟用、0=停用）
+    created_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_destination_created_at DEFAULT (SYSUTCDATETIME()), -- 建立時間（UTC）
+    updated_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_destination_updated_at DEFAULT (SYSUTCDATETIME()), -- 最後更新時間（UTC）
+    CONSTRAINT FK_proxy_destination_cluster FOREIGN KEY (cluster_id) REFERENCES dbo.proxy_cluster(cluster_id)
 );
 
+CREATE TABLE dbo.proxy_route (
+    route_name NVARCHAR(128) NOT NULL PRIMARY KEY,                                          -- 路由名稱（主鍵）
+    cluster_id NVARCHAR(128) NOT NULL,                                                      -- 對應叢集代碼
+    route_order INT NOT NULL CONSTRAINT DF_proxy_route_order DEFAULT (100),                 -- 路由優先順序（數值越小越優先）
+    match_path NVARCHAR(256) NULL,                                                          -- 匹配路徑樣式
+    match_hosts NVARCHAR(500) NULL,                                                         -- 匹配主機名稱（Host）
+    is_enabled BIT NOT NULL CONSTRAINT DF_proxy_route_is_enabled DEFAULT (1),               -- 是否啟用（1=啟用、0=停用）
+    created_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_route_created_at DEFAULT (SYSUTCDATETIME()), -- 建立時間（UTC）
+    updated_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_route_updated_at DEFAULT (SYSUTCDATETIME()), -- 最後更新時間（UTC）
+    CONSTRAINT FK_proxy_route_cluster FOREIGN KEY (cluster_id) REFERENCES dbo.proxy_cluster(cluster_id)
+);
+
+-- 公佈欄資訊
+CREATE TABLE dbo.bulletin_board (
+    serial_no INT IDENTITY(1,1) NOT NULL PRIMARY KEY,                                           -- 公告流水號（自動遞增主鍵）
+    title NVARCHAR(256) NOT NULL,                                                               -- 公告標題
+    content NVARCHAR(MAX) NOT NULL,                                                             -- 公告內容
+    is_enabled BIT NOT NULL CONSTRAINT DF_bulletin_board_is_enabled DEFAULT (1),                -- 是否啟用（1=啟用、0=停用）
+    starttime datetime NOT NULL,                                                                -- 公告上架開始時間
+    endtime datetime NOT NULL,                                                                  -- 公告下架結束時間
+    created_at DATETIME2 NOT NULL CONSTRAINT DF_bulletin_board_created_at DEFAULT (SYSUTCDATETIME()), -- 建立時間（UTC）
+    updated_at DATETIME2 NOT NULL CONSTRAINT DF_bulletin_board_updated_at DEFAULT (SYSUTCDATETIME())  -- 最後更新時間（UTC）
+);
+
+-- 站停服務業種設定
+CREATE TABLE dbo.stop_industry (
+    industry_id NVARCHAR(128) NOT NULL PRIMARY KEY,                                             -- 業種代碼（主鍵）
+    industry_name NVARCHAR(128) NOT NULL,                                                       -- 業種名稱
+    is_enabled BIT NOT NULL CONSTRAINT DF_stop_industry_is_enabled DEFAULT (1),                 -- 是否啟用（1=啟用、0=停用）
+    starttime datetime NOT NULL,                                                                -- 暫停服務開始時間
+    endtime datetime NOT NULL,                                                                  -- 暫停服務結束時間
+    created_at DATETIME2 NOT NULL CONSTRAINT DF_stop_industry_created_at DEFAULT (SYSUTCDATETIME()), -- 建立時間（UTC）
+    updated_at DATETIME2 NOT NULL CONSTRAINT DF_stop_industry_updated_at DEFAULT (SYSUTCDATETIME())  -- 最後更新時間（UTC）
+);
+
+-- 資料表與欄位中文說明（SQL Server MS_Description）
+-- dbo.proxy_cluster
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Reverse Proxy 叢集設定表',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_cluster';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'叢集代碼（主鍵）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_cluster', @level2type = N'COLUMN', @level2name = N'cluster_id';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'叢集顯示名稱',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_cluster', @level2type = N'COLUMN', @level2name = N'cluster_name';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'是否啟用（1=啟用、0=停用）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_cluster', @level2type = N'COLUMN', @level2name = N'is_enabled';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'建立時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_cluster', @level2type = N'COLUMN', @level2name = N'created_at';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'最後更新時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_cluster', @level2type = N'COLUMN', @level2name = N'updated_at';
+
+-- dbo.proxy_destination
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Reverse Proxy 後端目標位址設定表',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'目標流水號（自動遞增主鍵）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination', @level2type = N'COLUMN', @level2name = N'destination_id';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'所屬叢集代碼（關聯 proxy_cluster.cluster_id）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination', @level2type = N'COLUMN', @level2name = N'cluster_id';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'目標節點名稱',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination', @level2type = N'COLUMN', @level2name = N'destination_name';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'後端目標網址',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination', @level2type = N'COLUMN', @level2name = N'destination_address';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'是否啟用（1=啟用、0=停用）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination', @level2type = N'COLUMN', @level2name = N'is_enabled';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'建立時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination', @level2type = N'COLUMN', @level2name = N'created_at';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'最後更新時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_destination', @level2type = N'COLUMN', @level2name = N'updated_at';
+
+-- dbo.proxy_route
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'Reverse Proxy 路由規則設定表',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'路由名稱（主鍵）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'route_name';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'對應叢集代碼（關聯 proxy_cluster.cluster_id）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'cluster_id';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'路由優先順序（數值越小越優先，預設 100）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'route_order';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'匹配路徑樣式（例如 /{**catch-all}）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'match_path';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'匹配主機名稱（Host）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'match_hosts';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'是否啟用（1=啟用、0=停用）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'is_enabled';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'建立時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'created_at';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'最後更新時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'proxy_route', @level2type = N'COLUMN', @level2name = N'updated_at';
+
+-- dbo.bulletin_board
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'公佈欄資訊表',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'公告流水號（自動遞增主鍵）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'serial_no';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'公告標題',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'title';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'公告內容',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'content';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'是否啟用（1=啟用、0=停用）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'is_enabled';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'公告上架開始時間',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'starttime';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'公告下架結束時間',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'endtime';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'建立時間（UTC）',
+    @level0type = N'SC  HEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'created_at';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'最後更新時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'bulletin_board', @level2type = N'COLUMN', @level2name = N'updated_at';
+
+-- dbo.stop_industry
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'暫停服務業種設定表',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'業種代碼（主鍵）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry', @level2type = N'COLUMN', @level2name = N'industry_id';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'業種名稱',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry', @level2type = N'COLUMN', @level2name = N'industry_name';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'是否啟用（1=啟用、0=停用）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry', @level2type = N'COLUMN', @level2name = N'is_enabled';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'暫停服務開始時間',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry', @level2type = N'COLUMN', @level2name = N'starttime';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'暫停服務結束時間',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry', @level2type = N'COLUMN', @level2name = N'endtime';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'建立時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry', @level2type = N'COLUMN', @level2name = N'created_at';
+EXEC sys.sp_addextendedproperty @name = N'MS_Description', @value = N'最後更新時間（UTC）',
+    @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'stop_industry', @level2type = N'COLUMN', @level2name = N'updated_at';
+
+
+
+-- 範例資料：將原本 appsettings.json 中的 reverse proxy 設定搬到 SQL
+INSERT INTO dbo.proxy_cluster (cluster_id, cluster_name, is_enabled)
+VALUES
+    (N'target-web1', N'target-web1', 1),
+    (N'target-web2', N'target-web2', 1);
+
+INSERT INTO dbo.proxy_destination (cluster_id, destination_name, destination_address, is_enabled)
+VALUES
+    (N'target-web1', N'destination1', N'http://sso-poc-target-web1/', 1),
+    (N'target-web2', N'destination1', N'http://sso-poc-target-web2/', 1);
+
+INSERT INTO dbo.proxy_route (route_name, cluster_id, route_order, match_path, match_hosts, is_enabled)
+VALUES
+    (N'test1-route', N'target-web1', 100, N'/{**catch-all}', N'test1.gd.com', 1),
+    (N'test2-route', N'target-web2', 100, N'/{**catch-all}', N'test2.gd.com', 1);
+
+-- CRUD 查詢範例：
+-- SELECT cluster_id, cluster_name, is_enabled FROM dbo.proxy_cluster ORDER BY cluster_name;
+-- SELECT route_name, cluster_id, route_order, match_path, match_hosts FROM dbo.proxy_route WHERE is_enabled = 1 ORDER BY route_order;
+-- SELECT cluster_id, destination_name, destination_address FROM dbo.proxy_destination WHERE is_enabled = 1 ORDER BY cluster_id, destination_name;

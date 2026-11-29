@@ -23,7 +23,11 @@ public static class RedisConnector
             {
                 retryCount++;
                 Console.WriteLine($"[SSO_CONNECT_RETRY] Redis connection failed; retry {retryCount}/{maxRetries}... {ex.Message}");
-                if (retryCount >= maxRetries) throw;
+                if (retryCount >= maxRetries)
+                {
+                    throw;
+                }
+
                 Thread.Sleep(retryDelayMs);
             }
         }

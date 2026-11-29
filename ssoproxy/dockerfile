@@ -3,7 +3,7 @@ WORKDIR /src
 
 # 安裝 busybox-extras 取得 telnet 工具
 RUN apk update && \
-    apk add --no-cache busybox-extras
+    apk add --no-cache busybox-extras  icu-libs icu-data-full
 
 # 先只複製 .csproj，讓 NuGet restore 只在專案檔有更新時才重新執行
 COPY ["gd/gd.csproj", "gd/"]
@@ -21,9 +21,11 @@ WORKDIR /app
 COPY --from=build /app/publish .
 
 # 鎖定台灣時區 (GMT+8)
-RUN apk add --no-cache tzdata && \
+RUN apk add --no-cache  icu-libs icu-data-full tzdata && \
     cp /usr/share/zoneinfo/Asia/Taipei /etc/localtime && \
     echo "Asia/Taipei" > /etc/timezone
-
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    LC_ALL=en_US.UTF-8 \
+    LANG=en_US.UTF-8
 EXPOSE 80
 ENTRYPOINT ["dotnet", "ssoproxy.dll"]

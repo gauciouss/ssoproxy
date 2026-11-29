@@ -1,0 +1,204 @@
+@{
+    ViewData["Title"] = "系統總覽";
+}
+
+<div class="page-header">
+    <h3 class="page-title">
+        <span class="page-title-icon bg-gradient-primary text-white me-2">
+            <i class="mdi mdi-home"></i>
+        </span>
+        系統總覽
+    </h3>
+    <nav aria-label="breadcrumb">
+        <button type="button" class="btn btn-outline-primary btn-sm" id="refreshDashboardBtn">
+            <i class="mdi mdi-refresh me-1"></i>重新整理
+        </button>
+    </nav>
+</div>
+
+<div id="dashboardAlert" class="alert alert-warning d-none" role="alert"></div>
+
+<div class="row">
+    <div class="col-md-4 stretch-card grid-margin">
+        <div class="card bg-gradient-primary card-img-holder text-white">
+            <div class="card-body">
+                <img src="/purple/assets/images/dashboard/circle.svg" class="card-img-absolute" alt="decoration" />
+                <h4 class="font-weight-normal mb-3">
+                    Reverse Proxy 路由
+                    <i class="mdi mdi-lan mdi-24px float-end"></i>
+                </h4>
+                <h2 class="mb-3" id="statProxyRoutes">-</h2>
+                <h6 class="card-text mb-3" id="statProxyDetail">Clusters: - / Destinations: -</h6>
+                <a href="/Proxy" class="btn btn-light btn-sm text-primary fw-bold">前往 Reverse Proxy 設定</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-4 stretch-card grid-margin">
+        <div class="card bg-gradient-info card-img-holder text-white">
+            <div class="card-body">
+                <img src="/purple/assets/images/dashboard/circle.svg" class="card-img-absolute" alt="decoration" />
+                <h4 class="font-weight-normal mb-3">
+                    目前有效公告
+                    <i class="mdi mdi-bullhorn-outline mdi-24px float-end"></i>
+                </h4>
+                <h2 class="mb-3" id="statActiveBulletins">-</h2>
+                <h6 class="card-text mb-3" id="statTotalBulletins">公告總筆數：-</h6>
+                <a href="/BulletinBoard" class="btn btn-light btn-sm text-info fw-bold">前往公告欄管理</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-4 stretch-card grid-margin">
+        <div class="card bg-gradient-danger card-img-holder text-white">
+            <div class="card-body">
+                <img src="/purple/assets/images/dashboard/circle.svg" class="card-img-absolute" alt="decoration" />
+                <h4 class="font-weight-normal mb-3">
+                    暫停中服務業種
+                    <i class="mdi mdi-pause-octagon-outline mdi-24px float-end"></i>
+                </h4>
+                <h2 class="mb-3" id="statActiveStopIndustries">-</h2>
+                <h6 class="card-text mb-3" id="statTotalStopIndustries">站停設定總筆數：-</h6>
+                <a href="/StopIndustry" class="btn btn-light btn-sm text-danger fw-bold">前往站停業種設定</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-lg-6 grid-margin stretch-card">
+        <div class="card">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h4 class="card-title mb-0">目前上架中的公告</h4>
+                    <a href="/BulletinBoard" class="btn btn-outline-primary btn-sm">管理公告</a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle">
+                        <thead>
+                            <tr>
+                                <th>編號</th>
+                                <th>公告標題</th>
+                                <th>有效期間</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dashboardBulletinsBody">
+                            <tr>
+                                <td colspan="3" class="text-center text-muted py-4">載入中...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6 grid-margin stretch-card">
+        <div class="card">
+            <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h4 class="card-title mb-0">目前暫停服務中的業種</h4>
+                    <a href="/StopIndustry" class="btn btn-outline-danger btn-sm">管理業種</a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle">
+                        <thead>
+                            <tr>
+                                <th>業種代碼</th>
+                                <th>業種名稱</th>
+                                <th>暫停期間</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dashboardStopIndustriesBody">
+                            <tr>
+                                <td colspan="3" class="text-center text-muted py-4">載入中...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const alertEl = document.getElementById('dashboardAlert');
+            const refreshBtn = document.getElementById('refreshDashboardBtn');
+            const bulletinsBody = document.getElementById('dashboardBulletinsBody');
+            const stopIndustriesBody = document.getElementById('dashboardStopIndustriesBody');
+
+            async function loadDashboard() {
+                refreshBtn.disabled = true;
+                alertEl.classList.add('d-none');
+
+                const res = await window.mgrUtils.callJsonApi('/api/dashboard/summary', 'GET');
+                refreshBtn.disabled = false;
+
+                if (!res.ok || !res.data) {
+                    alertEl.textContent = `載入總覽資料失敗：${res.message}`;
+                    alertEl.classList.remove('d-none');
+                    return;
+                }
+
+                const { proxy, bulletin, stopIndustry, errors } = res.data;
+
+                if (Array.isArray(errors) && errors.length > 0) {
+                    alertEl.innerHTML = errors.map(e => `<div>${window.mgrUtils.escapeHtml(e)}</div>`).join('');
+                    alertEl.classList.remove('d-none');
+                }
+
+                document.getElementById('statProxyRoutes').textContent = `${proxy.enabledRouteCount} / ${proxy.routeCount} 啟用`;
+                document.getElementById('statProxyDetail').textContent = `Clusters：${proxy.enabledClusterCount}/${proxy.clusterCount}　|　Destinations：${proxy.enabledDestinationCount}/${proxy.destinationCount}`;
+
+                document.getElementById('statActiveBulletins').textContent = `${bulletin.activeCount} 則`;
+                document.getElementById('statTotalBulletins').textContent = `資料庫公告總筆數：${bulletin.totalCount}`;
+
+                document.getElementById('statActiveStopIndustries').textContent = `${stopIndustry.activeCount} 項`;
+                document.getElementById('statTotalStopIndustries').textContent = `站停設定總筆數：${stopIndustry.totalCount}`;
+
+                const activeBulletins = Array.isArray(bulletin.activeItems) ? bulletin.activeItems : [];
+                if (activeBulletins.length === 0) {
+                    bulletinsBody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-4">目前沒有上架中的公告。</td></tr>';
+                } else {
+                    bulletinsBody.innerHTML = activeBulletins.map(item => `
+                        <tr>
+                            <td class="code-font">#${window.mgrUtils.escapeHtml(item.serialNo)}</td>
+                            <td class="fw-semibold">${window.mgrUtils.escapeHtml(item.title)}</td>
+                            <td class="small text-muted">
+                                ${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.startTime))}<br />
+                                ～ ${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.endTime))}
+                            </td>
+                        </tr>
+                    `).join('');
+                }
+
+                const activeStops = Array.isArray(stopIndustry.activeItems) ? stopIndustry.activeItems : [];
+                if (activeStops.length === 0) {
+                    stopIndustriesBody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-4">目前沒有暫停服務中的業種。</td></tr>';
+                } else {
+                    stopIndustriesBody.innerHTML = activeStops.map(item => `
+                        <tr>
+                            <td class="code-font fw-semibold">${window.mgrUtils.escapeHtml(item.industryId)}</td>
+                            <td>${window.mgrUtils.escapeHtml(item.industryName)}</td>
+                            <td class="small text-muted">
+                                ${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.startTime))}<br />
+                                ～ ${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.endTime))}
+                            </td>
+                        </tr>
+                    `).join('');
+                }
+            }
+
+            refreshBtn.addEventListener('click', () => {
+                loadDashboard();
+                if (typeof window.refreshHeaderBulletins === 'function') {
+                    window.refreshHeaderBulletins();
+                }
+            });
+
+            loadDashboard();
+        })();
+    </script>
+}

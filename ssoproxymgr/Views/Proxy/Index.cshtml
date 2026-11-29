@@ -1,0 +1,719 @@
+@{
+    ViewData["Title"] = "Reverse Proxy 設定";
+}
+
+@section Styles {
+    <style>
+        .required-mark {
+            color: #dc2626;
+            margin-left: 2px;
+        }
+
+        .cell-input {
+            width: 100%;
+            min-width: 120px;
+            padding: 6px 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 0.875rem;
+            font-family: Consolas, Menlo, Monaco, monospace;
+            background: #ffffff;
+            color: #1f2937;
+        }
+
+        .cell-input:focus {
+            outline: none;
+            border-color: #9a55ff;
+            box-shadow: 0 0 0 2px rgba(154, 85, 255, 0.18);
+        }
+
+        .cell-input.input-invalid {
+            border-color: #dc2626;
+            background: #fef2f2;
+        }
+
+        .cell-number {
+            width: 96px;
+            min-width: 84px;
+        }
+
+        .col-enabled {
+            width: 76px;
+            text-align: center;
+        }
+
+        .col-action {
+            width: 88px;
+            text-align: center;
+        }
+
+        .cell-checkbox {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+            accent-color: #9a55ff;
+        }
+
+        .json-preview-box {
+            background: #0f172a;
+            color: #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            font-family: Consolas, Menlo, Monaco, monospace;
+            font-size: 0.85rem;
+            max-height: 60vh;
+            overflow: auto;
+            white-space: pre;
+        }
+    </style>
+}
+
+<div class="page-header flex-wrap gap-2">
+    <h3 class="page-title">
+        <span class="page-title-icon bg-gradient-primary text-white me-2">
+            <i class="mdi mdi-lan"></i>
+        </span>
+        Reverse Proxy 設定
+    </h3>
+    <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="loadBtn">
+            <i class="mdi mdi-refresh me-1"></i>載入設定
+        </button>
+        <button class="btn btn-outline-info btn-sm" type="button" id="viewJsonBtn">
+            <i class="mdi mdi-code-json me-1"></i>檢視 JSON 設定
+        </button>
+        <button class="btn btn-outline-primary btn-sm" type="button" id="saveBtn">
+            <i class="mdi mdi-content-save-outline me-1"></i>儲存到資料庫
+        </button>
+        <button class="btn btn-gradient-primary btn-sm" type="button" id="publishBtn">
+            <i class="mdi mdi-cloud-upload-outline me-1"></i>發佈到 ssoproxy
+        </button>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div id="status" class="status-toast"></div>
+        <div class="small text-muted">
+            提示：資料庫儲存採新增／更新模式；若要停用已存在設定，請取消勾選「啟用」再儲存或發佈。
+        </div>
+    </div>
+</div>
+
+<datalist id="clusterIdOptions"></datalist>
+
+<!-- Clusters -->
+<div class="card grid-margin">
+    <div class="card-body">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <h4 class="card-title mb-0">Clusters（叢集設定）</h4>
+                <span id="clustersCount" class="badge badge-gradient-primary">0</span>
+            </div>
+            <button class="btn btn-outline-primary btn-sm" type="button" id="addClusterBtn">
+                <i class="mdi mdi-plus me-1"></i>新增 Cluster
+            </button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle" id="clustersTable">
+                <thead>
+                    <tr>
+                        <th>Cluster ID<span class="required-mark">*</span></th>
+                        <th>Cluster Name</th>
+                        <th class="col-enabled">啟用</th>
+                        <th class="col-action">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="clustersBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Destinations -->
+<div class="card grid-margin">
+    <div class="card-body">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <h4 class="card-title mb-0">Destinations（目標位址設定）</h4>
+                <span id="destinationsCount" class="badge badge-gradient-info">0</span>
+            </div>
+            <button class="btn btn-outline-primary btn-sm" type="button" id="addDestinationBtn">
+                <i class="mdi mdi-plus me-1"></i>新增 Destination
+            </button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle" id="destinationsTable">
+                <thead>
+                    <tr>
+                        <th>Cluster ID<span class="required-mark">*</span></th>
+                        <th>Destination Name<span class="required-mark">*</span></th>
+                        <th>Address<span class="required-mark">*</span></th>
+                        <th class="col-enabled">啟用</th>
+                        <th class="col-action">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="destinationsBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Routes -->
+<div class="card grid-margin">
+    <div class="card-body">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <h4 class="card-title mb-0">Routes（路由規則設定）</h4>
+                <span id="routesCount" class="badge badge-gradient-success">0</span>
+            </div>
+            <button class="btn btn-outline-primary btn-sm" type="button" id="addRouteBtn">
+                <i class="mdi mdi-plus me-1"></i>新增 Route
+            </button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle" id="routesTable">
+                <thead>
+                    <tr>
+                        <th>Route Name<span class="required-mark">*</span></th>
+                        <th>Cluster ID<span class="required-mark">*</span></th>
+                        <th style="width: 110px;">Order</th>
+                        <th>Match Path</th>
+                        <th>Match Hosts</th>
+                        <th class="col-enabled">啟用</th>
+                        <th class="col-action">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="routesBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- JSON 檢視 Modal -->
+<div class="modal fade" id="jsonPreviewModal" tabindex="-1" aria-labelledby="jsonPreviewModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="jsonPreviewModalLabel">目前 Reverse Proxy JSON 設定</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+            </div>
+            <div class="modal-body">
+                <pre id="jsonPreviewContent" class="json-preview-box mb-0"></pre>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-primary btn-sm" id="copyJsonBtn">
+                    <i class="mdi mdi-content-copy me-1"></i>複製 JSON
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">關閉</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const statusBox = document.getElementById('status');
+            const clusterIdOptions = document.getElementById('clusterIdOptions');
+
+            const clustersBody = document.getElementById('clustersBody');
+            const destinationsBody = document.getElementById('destinationsBody');
+            const routesBody = document.getElementById('routesBody');
+
+            const clustersCount = document.getElementById('clustersCount');
+            const destinationsCount = document.getElementById('destinationsCount');
+            const routesCount = document.getElementById('routesCount');
+
+            const loadBtn = document.getElementById('loadBtn');
+            const viewJsonBtn = document.getElementById('viewJsonBtn');
+            const saveBtn = document.getElementById('saveBtn');
+            const publishBtn = document.getElementById('publishBtn');
+            const copyJsonBtn = document.getElementById('copyJsonBtn');
+            const jsonPreviewModalEl = document.getElementById('jsonPreviewModal');
+            const jsonPreviewContent = document.getElementById('jsonPreviewContent');
+
+            function setStatus(message, type) {
+                statusBox.textContent = message;
+                statusBox.className = 'status-toast' + (type ? ' ' + type : '');
+            }
+
+            function setBusy(busy) {
+                loadBtn.disabled = busy;
+                viewJsonBtn.disabled = busy;
+                saveBtn.disabled = busy;
+                publishBtn.disabled = busy;
+            }
+
+            function pick(obj, camelKey, pascalKey, defaultValue) {
+                if (!obj || typeof obj !== 'object') {
+                    return defaultValue;
+                }
+                if (obj[camelKey] !== undefined && obj[camelKey] !== null) {
+                    return obj[camelKey];
+                }
+                if (obj[pascalKey] !== undefined && obj[pascalKey] !== null) {
+                    return obj[pascalKey];
+                }
+                return defaultValue;
+            }
+
+            function createInput({ type = 'text', value = '', placeholder = '', field, listId = '', className = 'cell-input' }) {
+                const input = document.createElement('input');
+                input.type = type;
+                input.className = className;
+                input.dataset.field = field;
+                input.value = value ?? '';
+                if (placeholder) {
+                    input.placeholder = placeholder;
+                }
+                if (listId) {
+                    input.setAttribute('list', listId);
+                }
+                input.addEventListener('input', () => {
+                    input.classList.remove('input-invalid');
+                    if (field === 'clusterId' && input.closest('#clustersBody')) {
+                        refreshClusterOptions();
+                    }
+                });
+                return input;
+            }
+
+            function createCheckbox(checked, field) {
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                input.className = 'cell-checkbox';
+                input.dataset.field = field;
+                input.checked = checked !== false;
+                return input;
+            }
+
+            function createDeleteButton(tbody, colSpan, updateCountFn) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-outline-danger btn-sm';
+                btn.textContent = '移除';
+                btn.addEventListener('click', () => {
+                    const tr = btn.closest('tr');
+                    if (tr) {
+                        tr.remove();
+                    }
+                    ensureEmptyState(tbody, colSpan);
+                    updateCountFn();
+                    if (tbody === clustersBody) {
+                        refreshClusterOptions();
+                    }
+                });
+                return btn;
+            }
+
+            function ensureEmptyState(tbody, colSpan) {
+                const dataRows = tbody.querySelectorAll('tr[data-row="true"]');
+                const existingEmpty = tbody.querySelector('tr.empty-row');
+                if (dataRows.length === 0) {
+                    if (!existingEmpty) {
+                        const tr = document.createElement('tr');
+                        tr.className = 'empty-row';
+                        const td = document.createElement('td');
+                        td.colSpan = colSpan;
+                        td.className = 'text-center text-muted py-4';
+                        td.textContent = '尚無資料，請點擊右上角按鈕新增。';
+                        tr.appendChild(td);
+                        tbody.appendChild(tr);
+                    }
+                } else if (existingEmpty) {
+                    existingEmpty.remove();
+                }
+            }
+
+            function updateCounts() {
+                clustersCount.textContent = clustersBody.querySelectorAll('tr[data-row="true"]').length;
+                destinationsCount.textContent = destinationsBody.querySelectorAll('tr[data-row="true"]').length;
+                routesCount.textContent = routesBody.querySelectorAll('tr[data-row="true"]').length;
+            }
+
+            function refreshClusterOptions() {
+                const ids = new Set();
+                clustersBody.querySelectorAll('tr[data-row="true"]').forEach(row => {
+                    const val = row.querySelector('[data-field="clusterId"]')?.value.trim();
+                    if (val) {
+                        ids.add(val);
+                    }
+                });
+
+                clusterIdOptions.innerHTML = '';
+                Array.from(ids).sort().forEach(id => {
+                    const option = document.createElement('option');
+                    option.value = id;
+                    clusterIdOptions.appendChild(option);
+                });
+            }
+
+            function appendClusterRow(item = {}) {
+                const tr = document.createElement('tr');
+                tr.dataset.row = 'true';
+
+                const tdId = document.createElement('td');
+                tdId.appendChild(createInput({
+                    field: 'clusterId',
+                    value: pick(item, 'clusterId', 'ClusterId', ''),
+                    placeholder: '例如 target-web1'
+                }));
+
+                const tdName = document.createElement('td');
+                tdName.appendChild(createInput({
+                    field: 'clusterName',
+                    value: pick(item, 'clusterName', 'ClusterName', ''),
+                    placeholder: '選填顯示名稱'
+                }));
+
+                const tdEnabled = document.createElement('td');
+                tdEnabled.className = 'col-enabled';
+                tdEnabled.appendChild(createCheckbox(pick(item, 'isEnabled', 'IsEnabled', true), 'isEnabled'));
+
+                const tdAction = document.createElement('td');
+                tdAction.className = 'col-action';
+                tdAction.appendChild(createDeleteButton(clustersBody, 4, updateCounts));
+
+                tr.append(tdId, tdName, tdEnabled, tdAction);
+                clustersBody.appendChild(tr);
+                ensureEmptyState(clustersBody, 4);
+                updateCounts();
+                refreshClusterOptions();
+                return tr;
+            }
+
+            function appendDestinationRow(item = {}) {
+                const tr = document.createElement('tr');
+                tr.dataset.row = 'true';
+
+                const tdClusterId = document.createElement('td');
+                tdClusterId.appendChild(createInput({
+                    field: 'clusterId',
+                    value: pick(item, 'clusterId', 'ClusterId', ''),
+                    placeholder: '例如 target-web1',
+                    listId: 'clusterIdOptions'
+                }));
+
+                const tdName = document.createElement('td');
+                tdName.appendChild(createInput({
+                    field: 'destinationName',
+                    value: pick(item, 'destinationName', 'DestinationName', ''),
+                    placeholder: '例如 destination1'
+                }));
+
+                const tdAddress = document.createElement('td');
+                tdAddress.appendChild(createInput({
+                    field: 'address',
+                    value: pick(item, 'address', 'Address', ''),
+                    placeholder: '例如 http://sso-poc-target-web1/'
+                }));
+
+                const tdEnabled = document.createElement('td');
+                tdEnabled.className = 'col-enabled';
+                tdEnabled.appendChild(createCheckbox(pick(item, 'isEnabled', 'IsEnabled', true), 'isEnabled'));
+
+                const tdAction = document.createElement('td');
+                tdAction.className = 'col-action';
+                tdAction.appendChild(createDeleteButton(destinationsBody, 5, updateCounts));
+
+                tr.append(tdClusterId, tdName, tdAddress, tdEnabled, tdAction);
+                destinationsBody.appendChild(tr);
+                ensureEmptyState(destinationsBody, 5);
+                updateCounts();
+                return tr;
+            }
+
+            function appendRouteRow(item = {}) {
+                const tr = document.createElement('tr');
+                tr.dataset.row = 'true';
+
+                const tdRouteName = document.createElement('td');
+                tdRouteName.appendChild(createInput({
+                    field: 'routeName',
+                    value: pick(item, 'routeName', 'RouteName', ''),
+                    placeholder: '例如 test1-route'
+                }));
+
+                const tdClusterId = document.createElement('td');
+                tdClusterId.appendChild(createInput({
+                    field: 'clusterId',
+                    value: pick(item, 'clusterId', 'ClusterId', ''),
+                    placeholder: '例如 target-web1',
+                    listId: 'clusterIdOptions'
+                }));
+
+                const tdOrder = document.createElement('td');
+                const orderInput = createInput({
+                    type: 'number',
+                    field: 'order',
+                    value: pick(item, 'order', 'Order', 100),
+                    placeholder: '100',
+                    className: 'cell-input cell-number'
+                });
+                orderInput.step = '1';
+                tdOrder.appendChild(orderInput);
+
+                const tdMatchPath = document.createElement('td');
+                tdMatchPath.appendChild(createInput({
+                    field: 'matchPath',
+                    value: pick(item, 'matchPath', 'MatchPath', ''),
+                    placeholder: '例如 /{**catch-all}'
+                }));
+
+                const tdMatchHosts = document.createElement('td');
+                tdMatchHosts.appendChild(createInput({
+                    field: 'matchHosts',
+                    value: pick(item, 'matchHosts', 'MatchHosts', ''),
+                    placeholder: '例如 test1.gd.com'
+                }));
+
+                const tdEnabled = document.createElement('td');
+                tdEnabled.className = 'col-enabled';
+                tdEnabled.appendChild(createCheckbox(pick(item, 'isEnabled', 'IsEnabled', true), 'isEnabled'));
+
+                const tdAction = document.createElement('td');
+                tdAction.className = 'col-action';
+                tdAction.appendChild(createDeleteButton(routesBody, 7, updateCounts));
+
+                tr.append(tdRouteName, tdClusterId, tdOrder, tdMatchPath, tdMatchHosts, tdEnabled, tdAction);
+                routesBody.appendChild(tr);
+                ensureEmptyState(routesBody, 7);
+                updateCounts();
+                return tr;
+            }
+
+            function renderConfig(payload) {
+                clustersBody.innerHTML = '';
+                destinationsBody.innerHTML = '';
+                routesBody.innerHTML = '';
+
+                const clusters = pick(payload, 'clusters', 'Clusters', []);
+                const destinations = pick(payload, 'destinations', 'Destinations', []);
+                const routes = pick(payload, 'routes', 'Routes', []);
+
+                clusters.forEach(appendClusterRow);
+                destinations.forEach(appendDestinationRow);
+                routes.forEach(appendRouteRow);
+
+                ensureEmptyState(clustersBody, 4);
+                ensureEmptyState(destinationsBody, 5);
+                ensureEmptyState(routesBody, 7);
+                updateCounts();
+                refreshClusterOptions();
+            }
+
+            function collectAndValidatePayload() {
+                document.querySelectorAll('.input-invalid').forEach(el => el.classList.remove('input-invalid'));
+                const errors = [];
+
+                const clusters = [];
+                const seenClusterIds = new Set();
+                clustersBody.querySelectorAll('tr[data-row="true"]').forEach((row, idx) => {
+                    const rowNo = idx + 1;
+                    const idInput = row.querySelector('[data-field="clusterId"]');
+                    const nameInput = row.querySelector('[data-field="clusterName"]');
+                    const enabledInput = row.querySelector('[data-field="isEnabled"]');
+
+                    const clusterId = idInput.value.trim();
+                    const clusterName = nameInput.value.trim();
+
+                    if (!clusterId) {
+                        idInput.classList.add('input-invalid');
+                        errors.push(`Clusters 第 ${rowNo} 列缺少 Cluster ID`);
+                    } else if (seenClusterIds.has(clusterId.toLowerCase())) {
+                        idInput.classList.add('input-invalid');
+                        errors.push(`Clusters 第 ${rowNo} 列 Cluster ID「${clusterId}」重複`);
+                    } else {
+                        seenClusterIds.add(clusterId.toLowerCase());
+                    }
+
+                    clusters.push({
+                        clusterId,
+                        clusterName: clusterName || null,
+                        isEnabled: enabledInput.checked
+                    });
+                });
+
+                const destinations = [];
+                const seenDestKeys = new Set();
+                destinationsBody.querySelectorAll('tr[data-row="true"]').forEach((row, idx) => {
+                    const rowNo = idx + 1;
+                    const clusterIdInput = row.querySelector('[data-field="clusterId"]');
+                    const nameInput = row.querySelector('[data-field="destinationName"]');
+                    const addressInput = row.querySelector('[data-field="address"]');
+                    const enabledInput = row.querySelector('[data-field="isEnabled"]');
+
+                    const clusterId = clusterIdInput.value.trim();
+                    const destinationName = nameInput.value.trim();
+                    const address = addressInput.value.trim();
+
+                    if (!clusterId) {
+                        clusterIdInput.classList.add('input-invalid');
+                        errors.push(`Destinations 第 ${rowNo} 列缺少 Cluster ID`);
+                    }
+                    if (!destinationName) {
+                        nameInput.classList.add('input-invalid');
+                        errors.push(`Destinations 第 ${rowNo} 列缺少 Destination Name`);
+                    }
+                    if (!address) {
+                        addressInput.classList.add('input-invalid');
+                        errors.push(`Destinations 第 ${rowNo} 列缺少 Address`);
+                    }
+                    if (clusterId && destinationName) {
+                        const key = `${clusterId.toLowerCase()}::${destinationName.toLowerCase()}`;
+                        if (seenDestKeys.has(key)) {
+                            clusterIdInput.classList.add('input-invalid');
+                            nameInput.classList.add('input-invalid');
+                            errors.push(`Destinations 第 ${rowNo} 列「${clusterId} / ${destinationName}」重複`);
+                        } else {
+                            seenDestKeys.add(key);
+                        }
+                    }
+
+                    destinations.push({
+                        clusterId,
+                        destinationName,
+                        address,
+                        isEnabled: enabledInput.checked
+                    });
+                });
+
+                const routes = [];
+                const seenRouteNames = new Set();
+                routesBody.querySelectorAll('tr[data-row="true"]').forEach((row, idx) => {
+                    const rowNo = idx + 1;
+                    const routeNameInput = row.querySelector('[data-field="routeName"]');
+                    const clusterIdInput = row.querySelector('[data-field="clusterId"]');
+                    const orderInput = row.querySelector('[data-field="order"]');
+                    const matchPathInput = row.querySelector('[data-field="matchPath"]');
+                    const matchHostsInput = row.querySelector('[data-field="matchHosts"]');
+                    const enabledInput = row.querySelector('[data-field="isEnabled"]');
+
+                    const routeName = routeNameInput.value.trim();
+                    const clusterId = clusterIdInput.value.trim();
+                    const rawOrder = orderInput.value.trim();
+                    const order = rawOrder === '' ? 100 : Number(rawOrder);
+                    const matchPath = matchPathInput.value.trim();
+                    const matchHosts = matchHostsInput.value.trim();
+
+                    if (!routeName) {
+                        routeNameInput.classList.add('input-invalid');
+                        errors.push(`Routes 第 ${rowNo} 列缺少 Route Name`);
+                    } else if (seenRouteNames.has(routeName.toLowerCase())) {
+                        routeNameInput.classList.add('input-invalid');
+                        errors.push(`Routes 第 ${rowNo} 列 Route Name「${routeName}」重複`);
+                    } else {
+                        seenRouteNames.add(routeName.toLowerCase());
+                    }
+
+                    if (!clusterId) {
+                        clusterIdInput.classList.add('input-invalid');
+                        errors.push(`Routes 第 ${rowNo} 列缺少 Cluster ID`);
+                    }
+
+                    if (!Number.isInteger(order)) {
+                        orderInput.classList.add('input-invalid');
+                        errors.push(`Routes 第 ${rowNo} 列 Order 必須為整數`);
+                    }
+
+                    routes.push({
+                        routeName,
+                        clusterId,
+                        order,
+                        matchPath: matchPath || null,
+                        matchHosts: matchHosts || null,
+                        isEnabled: enabledInput.checked
+                    });
+                });
+
+                return {
+                    valid: errors.length === 0,
+                    errors,
+                    payload: {
+                        clusters,
+                        routes,
+                        destinations
+                    }
+                };
+            }
+
+            async function loadConfig() {
+                setBusy(true);
+                setStatus('載入設定中...', '');
+                const result = await window.mgrUtils.callJsonApi('/api/proxy/config', 'GET');
+                setBusy(false);
+
+                if (!result.ok) {
+                    setStatus('載入失敗：' + result.message, 'error');
+                    return;
+                }
+
+                renderConfig(result.data || {});
+                setStatus('設定已從資料庫載入完成', 'success');
+            }
+
+            async function saveConfig(publish) {
+                const { valid, errors, payload } = collectAndValidatePayload();
+                if (!valid) {
+                    setStatus('驗證失敗：' + errors[0], 'error');
+                    const firstInvalid = document.querySelector('.input-invalid');
+                    if (firstInvalid) {
+                        firstInvalid.focus();
+                    }
+                    return;
+                }
+
+                setBusy(true);
+                setStatus(publish ? '正在發佈到 ssoproxy...' : '正在儲存到資料庫...', '');
+                const endpoint = publish ? '/api/proxy/publish' : '/api/proxy/save';
+                const result = await window.mgrUtils.callJsonApi(endpoint, 'POST', payload);
+                setBusy(false);
+
+                if (!result.ok) {
+                    setStatus('操作失敗：' + result.message, 'error');
+                    return;
+                }
+
+                setStatus(publish ? '已儲存並發佈至 ssoproxy 成功' : '已儲存至資料庫', 'success');
+            }
+
+            viewJsonBtn.addEventListener('click', () => {
+                const { payload } = collectAndValidatePayload();
+                jsonPreviewContent.textContent = JSON.stringify(payload, null, 4);
+                const modal = bootstrap.Modal.getOrCreateInstance(jsonPreviewModalEl);
+                modal.show();
+            });
+
+            copyJsonBtn.addEventListener('click', async () => {
+                try {
+                    await navigator.clipboard.writeText(jsonPreviewContent.textContent || '');
+                    setStatus('已複製 JSON 設定到剪貼簿', 'success');
+                } catch {
+                    setStatus('複製失敗，請手動選取內容複製', 'error');
+                }
+            });
+
+            document.getElementById('addClusterBtn').addEventListener('click', () => {
+                const row = appendClusterRow({ isEnabled: true });
+                row.querySelector('[data-field="clusterId"]')?.focus();
+            });
+
+            document.getElementById('addDestinationBtn').addEventListener('click', () => {
+                const row = appendDestinationRow({ isEnabled: true });
+                row.querySelector('[data-field="clusterId"]')?.focus();
+            });
+
+            document.getElementById('addRouteBtn').addEventListener('click', () => {
+                const row = appendRouteRow({ order: 100, isEnabled: true });
+                row.querySelector('[data-field="routeName"]')?.focus();
+            });
+
+            loadBtn.addEventListener('click', loadConfig);
+            saveBtn.addEventListener('click', () => saveConfig(false));
+            publishBtn.addEventListener('click', () => saveConfig(true));
+
+            loadConfig();
+        })();
+    </script>
+}

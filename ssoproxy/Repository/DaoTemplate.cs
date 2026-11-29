@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using System.Data;
 using System.Data.Common;
 using System.Reflection;
@@ -71,7 +67,9 @@ namespace ssoproxy.Repository
             var result = await command.ExecuteScalarAsync();
 
             if (result == null || result == DBNull.Value)
+            {
                 return default;
+            }
 
             return (T)Convert.ChangeType(result, typeof(T));
         }
