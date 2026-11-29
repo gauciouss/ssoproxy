@@ -45,6 +45,8 @@ public class LoginService : ILoginService
         var isManagerUser = string.Equals(idno, _managerUsername, StringComparison.Ordinal) &&
                             string.Equals(password, _managerPassword, StringComparison.Ordinal);
 
+        _logger.Debug($"idno: {idno}, isLegacySsoUser: {isLegacySsoUser}, isManagerUser: {isManagerUser}");
+
         if (!isLegacySsoUser && !isManagerUser)
         {
             throw new GDException(SsoProxyCode.InvalidCredentials);
