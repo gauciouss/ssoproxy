@@ -1,5 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using gd.Util;
+using NLog;
 using ssoproxymgr.Models;
 using ssoproxymgr.Repository.Proxy;
 
@@ -11,7 +13,7 @@ public sealed class ReverseProxyManagerService
     private readonly IReverseProxyConfigDao _configDao;
     private readonly HttpClient _httpClient;
     private readonly IHttpContextAccessor _httpContextAccessor;
-    private readonly NLog.Logger _logger = NLog.LogManager.GetCurrentClassLogger();
+    private static readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public ReverseProxyManagerService(IConfiguration configuration, IReverseProxyConfigDao configDao, IHttpClientFactory httpClientFactory, IHttpContextAccessor httpContextAccessor)
     {
@@ -23,104 +25,143 @@ public sealed class ReverseProxyManagerService
 
     public async Task<ReverseProxyConfigPayload> LoadCurrentConfigAsync()
     {
-        _logger.Trace("Loading config from SQL...");
-        var payload = new ReverseProxyConfigPayload();
+        var profiler = new Profiler("ssoproxymgr.Services.ReverseProxyManagerService.LoadCurrentConfigAsync");
+        _logger.Trace(profiler.StartLog("params: (none)"));
 
-        payload.Clusters = (await _configDao.GetClustersAsync(true))
-            .Select(x => new ReverseProxyClusterModel
-            {
-                ClusterId = x.ClusterId,
-                ClusterName = x.ClusterName,
-                IsEnabled = x.IsEnabled
-            })
-            .ToList();
+        try
+        {
+            var payload = new ReverseProxyConfigPayload();
 
-        payload.Routes = (await _configDao.GetRoutesAsync(true))
-            .Select(x => new ReverseProxyRouteModel
-            {
-                RouteName = x.RouteName,
-                ClusterId = x.ClusterId,
-                Order = x.Order,
-                MatchPath = x.MatchPath,
-                MatchHosts = x.MatchHosts,
-                IsEnabled = x.IsEnabled
-            })
-            .ToList();
+            payload.Clusters = (await _configDao.GetClustersAsync(true))
+                .Select(x => new ReverseProxyClusterModel
+                {
+                    ClusterId = x.ClusterId,
+                    ClusterName = x.ClusterName,
+                    IsEnabled = x.IsEnabled
+                })
+                .ToList();
 
-        payload.Destinations = (await _configDao.GetDestinationsAsync(includeDisabled: true))
-            .Select(x => new ReverseProxyDestinationModel
-            {
-                ClusterId = x.ClusterId,
-                DestinationName = x.DestinationName,
-                Address = x.Address,
-                IsEnabled = x.IsEnabled
-            })
-            .ToList();
+            payload.Routes = (await _configDao.GetRoutesAsync(true))
+                .Select(x => new ReverseProxyRouteModel
+                {
+                    RouteName = x.RouteName,
+                    ClusterId = x.ClusterId,
+                    Order = x.Order,
+                    MatchPath = x.MatchPath,
+                    MatchHosts = x.MatchHosts,
+                    IsEnabled = x.IsEnabled
+                })
+                .ToList();
 
-        _logger.Info("Loaded config from SQL.");
+            payload.Destinations = (await _configDao.GetDestinationsAsync(includeDisabled: true))
+                .Select(x => new ReverseProxyDestinationModel
+                {
+                    ClusterId = x.ClusterId,
+                    DestinationName = x.DestinationName,
+                    Address = x.Address,
+                    IsEnabled = x.IsEnabled
+                })
+                .ToList();
 
-        return payload;
+            _logger.Info(profiler.StopLog("params: (none), result={@Result}"), payload);
+            return payload;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: (none), error={Error}"), ex.Message);
+            throw;
+        }
     }
 
     public async Task SaveConfigAsync(ReverseProxyConfigPayload payload)
     {
-        if (payload is null)
-        {
-            throw new ArgumentNullException(nameof(payload));
-        }
+        var profiler = new Profiler("ssoproxymgr.Services.ReverseProxyManagerService.SaveConfigAsync");
+        _logger.Trace(profiler.StartLog("params: payload={@Payload}"), payload);
 
-        foreach (var cluster in payload.Clusters)
+        try
         {
-            await _configDao.SaveClusterAsync(new ReverseProxyClusterRecord(
-                cluster.ClusterId,
-                cluster.ClusterName,
-                cluster.IsEnabled));
-        }
+            if (payload is null)
+            {
+                throw new ArgumentNullException(nameof(payload));
+            }
 
-        foreach (var destination in payload.Destinations)
-        {
-            await _configDao.SaveDestinationAsync(new ReverseProxyDestinationRecord(
-                destination.ClusterId,
-                destination.DestinationName,
-                destination.Address,
-                destination.IsEnabled));
-        }
+            foreach (var cluster in payload.Clusters)
+            {
+                await _configDao.SaveClusterAsync(new ReverseProxyClusterRecord(
+                    cluster.ClusterId,
+                    cluster.ClusterName,
+                    cluster.IsEnabled));
+            }
 
-        foreach (var route in payload.Routes)
+            foreach (var destination in payload.Destinations)
+            {
+                await _configDao.SaveDestinationAsync(new ReverseProxyDestinationRecord(
+                    destination.ClusterId,
+                    destination.DestinationName,
+                    destination.Address,
+                    destination.IsEnabled));
+            }
+
+            foreach (var route in payload.Routes)
+            {
+                await _configDao.SaveRouteAsync(new ReverseProxyRouteRecord(
+                    route.RouteName,
+                    route.ClusterId,
+                    route.Order,
+                    route.MatchPath,
+                    route.MatchHosts,
+                    route.IsEnabled));
+            }
+
+            _logger.Info(profiler.StopLog("params: payload={@Payload}, result=void"), payload);
+        }
+        catch (Exception ex)
         {
-            await _configDao.SaveRouteAsync(new ReverseProxyRouteRecord(
-                route.RouteName,
-                route.ClusterId,
-                route.Order,
-                route.MatchPath,
-                route.MatchHosts,
-                route.IsEnabled));
+            _logger.Error(ex, profiler.StopLog("params: payload={@Payload}, error={Error}"), payload, ex.Message);
+            throw;
         }
     }
 
     public async Task PublishAsync(ReverseProxyConfigPayload payload)
     {
-        await SaveConfigAsync(payload);
+        var profiler = new Profiler("ssoproxymgr.Services.ReverseProxyManagerService.PublishAsync");
+        _logger.Trace(profiler.StartLog("params: payload={@Payload}"), payload);
 
-        var ssoproxyApiUrl = _configuration["SsoproxyApiBaseUrl"] ?? "http://localhost:5000";
-        var proxyToken = _httpContextAccessor.HttpContext?.User?.FindFirst("SsoproxyAccessToken")?.Value;
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{ssoproxyApiUrl.TrimEnd('/')}/api/Mgr/publish")
+        try
         {
-            Content = JsonContent.Create(payload)
-        };
+            await SaveConfigAsync(payload);
 
-        if (!string.IsNullOrWhiteSpace(proxyToken))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", proxyToken);
+            var ssoproxyApiUrl = _configuration["SsoproxyApiBaseUrl"] ?? "http://localhost:5000";
+            var httpContext = _httpContextAccessor.HttpContext;
+            var sessionToken = httpContext?.Session.GetLoginUser()?.SsoproxyAccessToken;
+            var proxyToken = !string.IsNullOrWhiteSpace(sessionToken)
+                ? sessionToken
+                : httpContext?.User?.FindFirst("SsoproxyAccessToken")?.Value;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{ssoproxyApiUrl.TrimEnd('/')}/api/Mgr/publish")
+            {
+                Content = JsonContent.Create(payload)
+            };
+
+            if (!string.IsNullOrWhiteSpace(proxyToken))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", proxyToken);
+            }
+
+            var response = await _httpClient.SendAsync(request);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var message = await response.Content.ReadAsStringAsync();
+                throw new InvalidOperationException($"Publish to ssoproxy failed: {response.StatusCode} - {message}");
+            }
+
+            _logger.Info(profiler.StopLog("params: payload={@Payload}, result=StatusCode({StatusCode})"), payload, (int)response.StatusCode);
         }
-
-        var response = await _httpClient.SendAsync(request);
-
-        if (!response.IsSuccessStatusCode)
+        catch (Exception ex)
         {
-            var message = await response.Content.ReadAsStringAsync();
-            throw new InvalidOperationException($"Publish to ssoproxy failed: {response.StatusCode} - {message}");
+            _logger.Error(ex, profiler.StopLog("params: payload={@Payload}, error={Error}"), payload, ex.Message);
+            throw;
         }
     }
 }

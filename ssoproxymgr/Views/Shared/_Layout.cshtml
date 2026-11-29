@@ -1,7 +1,8 @@
 @{
     var currentController = (ViewContext.RouteData.Values["controller"]?.ToString() ?? "Home").ToLowerInvariant();
     var pageTitle = ViewData["Title"] as string ?? "管理介面";
-    var userName = User.Identity?.Name ?? "管理員";
+    var sessionUser = Context.Session.GetLoginUser();
+    var userName = sessionUser?.Username ?? User.Identity?.Name ?? "管理員";
 }
 <!DOCTYPE html>
 <html lang="zh-Hant">

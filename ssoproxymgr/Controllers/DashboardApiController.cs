@@ -1,5 +1,7 @@
+using gd.Util;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NLog;
 using ssoproxymgr.Models;
 using ssoproxymgr.Services;
 
@@ -13,6 +15,7 @@ public class DashboardApiController : ControllerBase
     private readonly ReverseProxyManagerService _proxyService;
     private readonly BulletinBoardService _bulletinService;
     private readonly StopIndustryService _stopIndustryService;
+    private static readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public DashboardApiController(
         ReverseProxyManagerService proxyService,
@@ -27,6 +30,9 @@ public class DashboardApiController : ControllerBase
     [HttpGet("summary")]
     public async Task<IActionResult> GetSummary()
     {
+        var profiler = new Profiler("ssoproxymgr.Controllers.DashboardApiController.GetSummary");
+        _logger.Trace(profiler.StartLog("params: (none)"));
+
         var errors = new List<string>();
         ReverseProxyConfigPayload proxyConfig = new();
         List<BulletinBoardModel> bulletins = new();
@@ -39,6 +45,7 @@ public class DashboardApiController : ControllerBase
         }
         catch (Exception ex)
         {
+            _logger.Error(ex, profiler.StopLog("params: (none), section=ReverseProxy, error={Error}"), ex.Message);
             errors.Add($"Reverse Proxy 設定載入失敗：{ex.Message}");
         }
 
@@ -49,6 +56,7 @@ public class DashboardApiController : ControllerBase
         }
         catch (Exception ex)
         {
+            _logger.Error(ex, profiler.StopLog("params: (none), section=BulletinBoard, error={Error}"), ex.Message);
             errors.Add($"公告欄載入失敗：{ex.Message}");
         }
 
@@ -58,6 +66,7 @@ public class DashboardApiController : ControllerBase
         }
         catch (Exception ex)
         {
+            _logger.Error(ex, profiler.StopLog("params: (none), section=StopIndustry, error={Error}"), ex.Message);
             errors.Add($"站停業種設定載入失敗：{ex.Message}");
         }
 
@@ -66,7 +75,7 @@ public class DashboardApiController : ControllerBase
             .Where(x => x.IsEnabled && x.StartTime <= now && x.EndTime >= now)
             .ToList();
 
-        return Ok(new
+        var summary = new
         {
             proxy = new
             {
@@ -90,6 +99,9 @@ public class DashboardApiController : ControllerBase
                 activeItems = activeStopIndustries
             },
             errors
-        });
+        };
+
+        _logger.Info(profiler.StopLog("params: (none), result={@Result}"), summary);
+        return Ok(summary);
     }
 }

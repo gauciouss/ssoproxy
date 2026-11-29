@@ -1,5 +1,7 @@
+using gd.Util;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NLog;
 using ssoproxymgr.Models;
 using ssoproxymgr.Services;
 
@@ -11,8 +13,7 @@ namespace ssoproxymgr.Controllers;
 public class ProxyManagerApiController : ControllerBase
 {
     private readonly ReverseProxyManagerService _service;
-
-    private readonly NLog.Logger _logger = NLog.LogManager.GetCurrentClassLogger();
+    private static readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public ProxyManagerApiController(ReverseProxyManagerService service)
     {
@@ -22,28 +23,59 @@ public class ProxyManagerApiController : ControllerBase
     [HttpGet("config")]
     public async Task<ActionResult<ReverseProxyConfigPayload>> GetConfig()
     {
-        _logger.Trace("Loading config from SQL...");
-        var result = Ok(await _service.LoadCurrentConfigAsync());
-        _logger.Info("Loaded config from SQL.");
-        return result;
+        var profiler = new Profiler("ssoproxymgr.Controllers.ProxyManagerApiController.GetConfig");
+        _logger.Trace(profiler.StartLog("params: (none)"));
+
+        try
+        {
+            var config = await _service.LoadCurrentConfigAsync();
+            _logger.Info(profiler.StopLog("params: (none), result={@Result}"), config);
+            return Ok(config);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: (none), error={Error}"), ex.Message);
+            throw;
+        }
     }
 
     [HttpPost("save")]
     public async Task<IActionResult> Save([FromBody] ReverseProxyConfigPayload payload)
     {
-        _logger.Trace("Saving config to SQL...");
-        await _service.SaveConfigAsync(payload ?? new ReverseProxyConfigPayload());
-        _logger.Info("Saved config to SQL.");
-        return Ok(new { success = true, message = "Saved to SQL." });
+        var profiler = new Profiler("ssoproxymgr.Controllers.ProxyManagerApiController.Save");
+        _logger.Trace(profiler.StartLog("params: payload={@Payload}"), payload);
+
+        try
+        {
+            await _service.SaveConfigAsync(payload ?? new ReverseProxyConfigPayload());
+            var result = new { success = true, message = "Saved to SQL." };
+            _logger.Info(profiler.StopLog("params: payload={@Payload}, result={@Result}"), payload, result);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: payload={@Payload}, error={Error}"), payload, ex.Message);
+            throw;
+        }
     }
 
     [HttpPost("publish")]
     public async Task<IActionResult> Publish([FromBody] ReverseProxyConfigPayload payload)
     {
-        _logger.Trace("Publishing config...");
-        await _service.PublishAsync(payload ?? new ReverseProxyConfigPayload());
-        var _ok = Ok(new { success = true, message = "Published to reverse proxy." });
-        _logger.Info("Published config.");
-        return _ok;
+        var profiler = new Profiler("ssoproxymgr.Controllers.ProxyManagerApiController.Publish");
+        _logger.Trace(profiler.StartLog("params: payload={@Payload}"), payload);
+
+        try
+        {
+            await _service.PublishAsync(payload ?? new ReverseProxyConfigPayload());
+            var result = new { success = true, message = "Published to reverse proxy." };
+            _logger.Info(profiler.StopLog("params: payload={@Payload}, result={@Result}"), payload, result);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: payload={@Payload}, error={Error}"), payload, ex.Message);
+            throw;
+        }
     }
 }
