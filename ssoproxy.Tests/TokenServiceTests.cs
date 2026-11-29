@@ -1,4 +1,6 @@
+using gd.Core;
 using Microsoft.Extensions.Configuration;
+using ssoproxy.Core;
 using ssoproxy.Repository.Redis;
 using ssoproxy.Services.Auth;
 using Xunit;
@@ -7,30 +9,333 @@ namespace ssoproxy.Tests;
 
 public class TokenServiceTests
 {
-    [Fact]
-    public void GenerateJweToken_ShouldBeAcceptedByCheckJWEToken()
+    private static IConfiguration BuildTestConfiguration()
     {
-        var configuration = new ConfigurationBuilder()
+        return new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Jwe:Secret"] = "sso-development-jwe-secret-32-bytes",
                 ["Jwe:TokenExpiryMinutes"] = "30"
             })
             .Build();
+    }
 
-        var tokenService = new TokenService(new FakeRedisDatabase(), configuration);
+    [Fact]
+    public void GenerateJweToken_ShouldBeAcceptedByCheckJWEToken()
+    {
+        var tokenService = new TokenService(new InMemoryRedisDatabase(), BuildTestConfiguration());
         var token = tokenService.GenerateJweToken("admin");
 
         Assert.False(string.IsNullOrWhiteSpace(token));
         Assert.True(tokenService.CheckJWEToken(token));
     }
 
-    private sealed class FakeRedisDatabase : IRedisDatabase
+    [Fact]
+    public async Task GetOnlineIdnosAsync_DefaultPageSize100_PaginatesAllActiveIdnos()
     {
-        public Task<string?> GetStringAsync(string key) => Task.FromResult<string?>(null);
+        var redis = new InMemoryRedisDatabase();
+        var tokenService = new TokenService(redis, BuildTestConfiguration());
 
-        public Task SetStringAsync(string key, string value, TimeSpan? expiry = null) => Task.CompletedTask;
+        for (var i = 1; i <= 105; i++)
+        {
+            var idno = $"A{i:D9}";
+            var token = tokenService.GenerateJweToken(idno);
+            await tokenService.AddTokenAsync(token, $"{{\"id\":\"{idno}\"}}", TimeSpan.FromMinutes(30));
+        }
 
-        public Task<bool> RemoveAsync(string key) => Task.FromResult(true);
+        var page1 = await tokenService.GetOnlineIdnosAsync();
+        var page2 = await tokenService.GetOnlineIdnosAsync(page: 2);
+
+        Assert.Equal(105, page1.TotalCount);
+        Assert.Equal(2, page1.TotalPages);
+        Assert.Equal(1, page1.Page);
+        Assert.Equal(100, page1.PageSize);
+        Assert.Equal(100, page1.Items.Count);
+
+        Assert.Equal(105, page2.TotalCount);
+        Assert.Equal(2, page2.Page);
+        Assert.Equal(5, page2.Items.Count);
+    }
+
+    [Fact]
+    public async Task GetOnlineIdnosAsync_WithIdnoKeyword_FiltersCaseInsensitively()
+    {
+        var redis = new InMemoryRedisDatabase();
+        var tokenService = new TokenService(redis, BuildTestConfiguration());
+
+        var token1 = tokenService.GenerateJweToken("Y789000130");
+        var token2 = tokenService.GenerateJweToken("A123456789");
+        await tokenService.AddTokenAsync(token1, "{\"id\":\"Y789000130\"}", TimeSpan.FromMinutes(30));
+        await tokenService.AddTokenAsync(token2, "{\"id\":\"A123456789\"}", TimeSpan.FromMinutes(30));
+
+        var filtered = await tokenService.GetOnlineIdnosAsync(idnoKeyword: "y7890");
+
+        Assert.Equal(1, filtered.TotalCount);
+        Assert.Single(filtered.Items);
+        Assert.Equal("Y789000130", filtered.Items[0].Idno);
+        Assert.Equal(1, filtered.Items[0].ActiveTokenCount);
+    }
+
+    [Fact]
+    public async Task RevokeTokensByIdnoAsync_RemovesAllTokensAndInvalidatesValidation()
+    {
+        var redis = new InMemoryRedisDatabase();
+        var tokenService = new TokenService(redis, BuildTestConfiguration());
+
+        var token1 = tokenService.GenerateJweToken("Y789000130");
+        var token2 = tokenService.GenerateJweToken("Y789000130");
+        var otherToken = tokenService.GenerateJweToken("B222222222");
+
+        await tokenService.AddTokenAsync(token1, "{\"id\":\"Y789000130\"}", TimeSpan.FromMinutes(30));
+        await tokenService.AddTokenAsync(token2, "{\"id\":\"Y789000130\"}", TimeSpan.FromMinutes(30));
+        await tokenService.AddTokenAsync(otherToken, "{\"id\":\"B222222222\"}", TimeSpan.FromMinutes(30));
+
+        var revokeResult = await tokenService.RevokeTokensByIdnoAsync("Y789000130");
+
+        Assert.Equal("Y789000130", revokeResult.Idno);
+        Assert.Equal(2, revokeResult.RevokedCount);
+
+        var ex1 = await Assert.ThrowsAsync<GDException>(() => tokenService.ValidateTokenAsync($"Bearer {token1}"));
+        Assert.Equal(SsoProxyCode.InvalidToken.Code, ex1.ErrorCode);
+
+        var ex2 = await Assert.ThrowsAsync<GDException>(() => tokenService.ValidateTokenAsync($"Bearer {token2}"));
+        Assert.Equal(SsoProxyCode.InvalidToken.Code, ex2.ErrorCode);
+
+        var otherUserJson = await tokenService.ValidateTokenAsync($"Bearer {otherToken}");
+        Assert.Equal("{\"id\":\"B222222222\"}", otherUserJson);
+
+        var online = await tokenService.GetOnlineIdnosAsync();
+        Assert.Equal(1, online.TotalCount);
+        Assert.Equal("B222222222", online.Items[0].Idno);
+    }
+
+    [Fact]
+    public async Task RemoveTokenAsync_UpdatesIndexAndRemovesIdnoOnlyWhenLastTokenRemoved()
+    {
+        var redis = new InMemoryRedisDatabase();
+        var tokenService = new TokenService(redis, BuildTestConfiguration());
+
+        var token1 = tokenService.GenerateJweToken("C333333333");
+        var token2 = tokenService.GenerateJweToken("C333333333");
+        await tokenService.AddTokenAsync(token1, "{\"id\":\"C333333333\"}", TimeSpan.FromMinutes(30));
+        await tokenService.AddTokenAsync(token2, "{\"id\":\"C333333333\"}", TimeSpan.FromMinutes(30));
+
+        var removedFirst = await tokenService.RemoveTokenAsync(token1);
+        Assert.True(removedFirst);
+
+        var afterFirst = await tokenService.GetOnlineIdnosAsync("C333333333");
+        Assert.Equal(1, afterFirst.TotalCount);
+        Assert.Equal(1, afterFirst.Items[0].ActiveTokenCount);
+
+        var removedSecond = await tokenService.RemoveTokenAsync(token2);
+        Assert.True(removedSecond);
+
+        var afterSecond = await tokenService.GetOnlineIdnosAsync("C333333333");
+        Assert.Equal(0, afterSecond.TotalCount);
+        Assert.Empty(afterSecond.Items);
+    }
+
+    [Fact]
+    public async Task GetOnlineIdnosAsync_PrunesExpiredEntriesAutomatically()
+    {
+        var redis = new InMemoryRedisDatabase();
+        var tokenService = new TokenService(redis, BuildTestConfiguration());
+
+        var activeToken = tokenService.GenerateJweToken("D444444444");
+        var staleToken = tokenService.GenerateJweToken("E555555555");
+        await tokenService.AddTokenAsync(activeToken, "{\"id\":\"D444444444\"}", TimeSpan.FromMinutes(30));
+        await tokenService.AddTokenAsync(staleToken, "{\"id\":\"E555555555\"}", TimeSpan.FromMinutes(30));
+
+        // 模擬 Redis 自然到期移除該 token 字串鍵
+        redis.ExpireStringImmediately(staleToken);
+
+        var online = await tokenService.GetOnlineIdnosAsync();
+
+        Assert.Equal(1, online.TotalCount);
+        Assert.Single(online.Items);
+        Assert.Equal("D444444444", online.Items[0].Idno);
+    }
+
+    private sealed class InMemoryRedisDatabase : IRedisDatabase
+    {
+        private readonly Dictionary<string, (string Value, DateTimeOffset? ExpiresAtUtc)> _strings = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, HashSet<string>> _sets = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Dictionary<string, double>> _sortedSets = new(StringComparer.Ordinal);
+
+        public void ExpireStringImmediately(string key)
+        {
+            _strings.Remove(key);
+        }
+
+        public Task<string?> GetStringAsync(string key)
+        {
+            if (_strings.TryGetValue(key, out var entry))
+            {
+                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > DateTimeOffset.UtcNow)
+                {
+                    return Task.FromResult<string?>(entry.Value);
+                }
+
+                _strings.Remove(key);
+            }
+
+            return Task.FromResult<string?>(null);
+        }
+
+        public Task SetStringAsync(string key, string value, TimeSpan? expiry = null)
+        {
+            DateTimeOffset? expiresAt = expiry.HasValue ? DateTimeOffset.UtcNow.Add(expiry.Value) : null;
+            _strings[key] = (value, expiresAt);
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> RemoveAsync(string key)
+        {
+            var removedString = _strings.Remove(key);
+            var removedSet = _sets.Remove(key);
+            var removedZSet = _sortedSets.Remove(key);
+            return Task.FromResult(removedString || removedSet || removedZSet);
+        }
+
+        public Task<TimeSpan?> GetTimeToLiveAsync(string key)
+        {
+            if (_strings.TryGetValue(key, out var entry))
+            {
+                if (!entry.ExpiresAtUtc.HasValue)
+                {
+                    return Task.FromResult<TimeSpan?>(null);
+                }
+
+                var remaining = entry.ExpiresAtUtc.Value - DateTimeOffset.UtcNow;
+                if (remaining > TimeSpan.Zero)
+                {
+                    return Task.FromResult<TimeSpan?>(remaining);
+                }
+
+                _strings.Remove(key);
+            }
+
+            return Task.FromResult<TimeSpan?>(null);
+        }
+
+        public Task<bool> KeyExistsAsync(string key)
+        {
+            if (_strings.TryGetValue(key, out var entry))
+            {
+                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > DateTimeOffset.UtcNow)
+                {
+                    return Task.FromResult(true);
+                }
+
+                _strings.Remove(key);
+                return Task.FromResult(false);
+            }
+
+            return Task.FromResult(_sets.ContainsKey(key) || _sortedSets.ContainsKey(key));
+        }
+
+        public Task SetAddAsync(string key, string value, TimeSpan? expiry = null)
+        {
+            if (!_sets.TryGetValue(key, out var set))
+            {
+                set = new HashSet<string>(StringComparer.Ordinal);
+                _sets[key] = set;
+            }
+
+            set.Add(value);
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> SetRemoveAsync(string key, string value)
+        {
+            if (_sets.TryGetValue(key, out var set))
+            {
+                return Task.FromResult(set.Remove(value));
+            }
+
+            return Task.FromResult(false);
+        }
+
+        public Task<string[]> SetMembersAsync(string key)
+        {
+            if (_sets.TryGetValue(key, out var set))
+            {
+                return Task.FromResult(set.ToArray());
+            }
+
+            return Task.FromResult(Array.Empty<string>());
+        }
+
+        public Task SortedSetAddAsync(string key, string member, double score)
+        {
+            if (!_sortedSets.TryGetValue(key, out var zset))
+            {
+                zset = new Dictionary<string, double>(StringComparer.Ordinal);
+                _sortedSets[key] = zset;
+            }
+
+            zset[member] = score;
+            return Task.CompletedTask;
+        }
+
+        public Task<double?> SortedSetScoreAsync(string key, string member)
+        {
+            if (_sortedSets.TryGetValue(key, out var zset) && zset.TryGetValue(member, out var score))
+            {
+                return Task.FromResult<double?>(score);
+            }
+
+            return Task.FromResult<double?>(null);
+        }
+
+        public Task<bool> SortedSetRemoveAsync(string key, string member)
+        {
+            if (_sortedSets.TryGetValue(key, out var zset))
+            {
+                return Task.FromResult(zset.Remove(member));
+            }
+
+            return Task.FromResult(false);
+        }
+
+        public Task<long> SortedSetRemoveRangeByScoreAsync(string key, double start, double stop)
+        {
+            if (!_sortedSets.TryGetValue(key, out var zset))
+            {
+                return Task.FromResult(0L);
+            }
+
+            var toRemove = zset
+                .Where(kv => kv.Value >= start && kv.Value <= stop)
+                .Select(kv => kv.Key)
+                .ToList();
+
+            foreach (var member in toRemove)
+            {
+                zset.Remove(member);
+            }
+
+            return Task.FromResult((long)toRemove.Count);
+        }
+
+        public Task<string[]> SortedSetRangeByScoreDescendingAsync(
+            string key,
+            double minScore = double.NegativeInfinity,
+            double maxScore = double.PositiveInfinity)
+        {
+            if (!_sortedSets.TryGetValue(key, out var zset))
+            {
+                return Task.FromResult(Array.Empty<string>());
+            }
+
+            var ordered = zset
+                .Where(kv => kv.Value >= minScore && kv.Value <= maxScore)
+                .OrderByDescending(kv => kv.Value)
+                .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                .Select(kv => kv.Key)
+                .ToArray();
+
+            return Task.FromResult(ordered);
+        }
     }
 }

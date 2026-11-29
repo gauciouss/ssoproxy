@@ -1,0 +1,459 @@
+@using ssoproxymgr.Models
+@{
+    ViewData["Title"] = "Token 管理";
+    var sessionUser = Context.Session.GetLoginUser();
+    var currentUserName = sessionUser?.Username ?? User.Identity?.Name ?? string.Empty;
+}
+
+<div class="page-header flex-wrap gap-2">
+    <h3 class="page-title">
+        <span class="page-title-icon bg-gradient-warning text-white me-2">
+            <i class="mdi mdi-key-chain-variant"></i>
+        </span>
+        Token 管理
+    </h3>
+    <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="reloadTokensBtn">
+            <i class="mdi mdi-refresh me-1"></i>重新整理
+        </button>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div id="tokenStatus" class="status-toast"></div>
+        <form id="tokenSearchForm" class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" id="idnoSearchInput" class="form-control form-control-sm code-font" style="width: 240px;" placeholder="輸入 IDNO 查詢..." />
+            <button type="submit" class="btn btn-gradient-primary btn-sm" id="searchIdnoBtn">
+                <i class="mdi mdi-magnify me-1"></i>查詢
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="clearSearchBtn">
+                清除
+            </button>
+        </form>
+    </div>
+</div>
+
+<div class="card grid-margin">
+    <div class="card-body">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <h4 class="card-title mb-0">線上 IDNO 清單</h4>
+                <span id="onlineIdnoTotalBadge" class="badge badge-gradient-warning">0</span>
+            </div>
+            <span class="small text-muted">預設列出目前所有線上有效 IDNO（每頁 100 筆），可立即強制使異常 IDNO 的 Token 過期。</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th style="min-width: 180px;">IDNO</th>
+                        <th style="width: 130px;" class="text-center">有效 Token 數</th>
+                        <th style="width: 180px;">最近簽發時間</th>
+                        <th style="width: 180px;">最晚到期時間</th>
+                        <th style="width: 140px;">剩餘有效時間</th>
+                        <th style="width: 210px;" class="text-center">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="tokenTableBody">
+                    <tr>
+                        <td colspan="6" class="text-center text-muted py-4">載入中...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top">
+            <div id="tokenPaginationInfo" class="small text-muted">顯示第 0 - 0 筆，共 0 筆</div>
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="prevPageBtn" disabled>
+                    <i class="mdi mdi-chevron-left"></i> 上一頁
+                </button>
+                <span id="tokenPageIndicator" class="small fw-semibold px-2">第 1 / 1 頁</span>
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="nextPageBtn" disabled>
+                    下一頁 <i class="mdi mdi-chevron-right"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 強制過期 IDNO 確認 Modal -->
+<div class="modal fade" id="revokeIdnoModal" tabindex="-1" aria-labelledby="revokeIdnoModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold text-danger" id="revokeIdnoModalLabel">
+                    <i class="mdi mdi-alert-circle-outline me-1"></i>確認強制過期 Token
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">
+                    確定要立即強制過期 IDNO <strong id="revokeTargetIdno" class="code-font text-dark"></strong> 的所有有效 Token 嗎？
+                </p>
+                <p class="small text-muted mb-2">
+                    目前有效 Token 數：<strong id="revokeTargetTokenCount">0</strong> 筆。執行後該帳號所有裝置將立即登出並需重新驗證。
+                </p>
+                <div id="revokeSelfWarning" class="alert alert-danger py-2 small d-none mb-0">
+                    <i class="mdi mdi-alert me-1"></i>注意：此 IDNO 與您目前登入管理介面的帳號相同，強制過期後您的管理介面連線憑證也將同步失效。
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-gradient-danger btn-sm" id="confirmRevokeIdnoBtn">確認強制過期</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- IDNO Token 明細 Modal -->
+<div class="modal fade" id="tokenDetailModal" tabindex="-1" aria-labelledby="tokenDetailModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="tokenDetailModalLabel">
+                    Token 明細：<span id="detailModalIdno" class="code-font text-primary"></span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+            </div>
+            <div class="modal-body">
+                <div id="detailModalStatus" class="status-toast mb-2"></div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Token 摘要</th>
+                                <th style="width: 160px;">簽發時間</th>
+                                <th style="width: 160px;">到期時間</th>
+                                <th style="width: 120px;">剩餘時間</th>
+                                <th style="width: 110px;" class="text-center">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="detailModalTableBody">
+                            <tr>
+                                <td colspan="5" class="text-center text-muted py-3">無有效 Token</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-danger btn-sm" id="detailRevokeAllBtn">強制過期此 IDNO 全部 Token</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">關閉</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const PAGE_SIZE = 100;
+            const currentUserName = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(currentUserName));
+
+            const statusEl = document.getElementById('tokenStatus');
+            const searchForm = document.getElementById('tokenSearchForm');
+            const searchInput = document.getElementById('idnoSearchInput');
+            const clearSearchBtn = document.getElementById('clearSearchBtn');
+            const reloadBtn = document.getElementById('reloadTokensBtn');
+            const totalBadgeEl = document.getElementById('onlineIdnoTotalBadge');
+            const tableBodyEl = document.getElementById('tokenTableBody');
+            const paginationInfoEl = document.getElementById('tokenPaginationInfo');
+            const pageIndicatorEl = document.getElementById('tokenPageIndicator');
+            const prevPageBtn = document.getElementById('prevPageBtn');
+            const nextPageBtn = document.getElementById('nextPageBtn');
+
+            const revokeModalEl = document.getElementById('revokeIdnoModal');
+            const revokeTargetIdnoEl = document.getElementById('revokeTargetIdno');
+            const revokeTargetTokenCountEl = document.getElementById('revokeTargetTokenCount');
+            const revokeSelfWarningEl = document.getElementById('revokeSelfWarning');
+            const confirmRevokeIdnoBtn = document.getElementById('confirmRevokeIdnoBtn');
+
+            const detailModalEl = document.getElementById('tokenDetailModal');
+            const detailModalIdnoEl = document.getElementById('detailModalIdno');
+            const detailModalStatusEl = document.getElementById('detailModalStatus');
+            const detailModalTableBodyEl = document.getElementById('detailModalTableBody');
+            const detailRevokeAllBtn = document.getElementById('detailRevokeAllBtn');
+
+            let currentPage = 1;
+            let currentKeyword = '';
+            let currentItems = [];
+            let pendingRevokeItem = null;
+            let activeDetailIdno = null;
+
+            function setStatus(message, type = '') {
+                statusEl.textContent = message || '';
+                statusEl.className = 'status-toast' + (type ? ' ' + type : '');
+            }
+
+            function setDetailStatus(message, type = '') {
+                detailModalStatusEl.textContent = message || '';
+                detailModalStatusEl.className = 'status-toast mb-2' + (type ? ' ' + type : '');
+            }
+
+            function formatRemainingSeconds(totalSeconds) {
+                const sec = Number(totalSeconds ?? 0);
+                if (!Number.isFinite(sec) || sec <= 0) {
+                    return '即將到期';
+                }
+
+                const hours = Math.floor(sec / 3600);
+                const minutes = Math.floor((sec % 3600) / 60);
+                const seconds = Math.floor(sec % 60);
+
+                if (hours > 0) {
+                    return `${hours} 小時 ${minutes} 分`;
+                }
+                if (minutes > 0) {
+                    return `${minutes} 分 ${seconds} 秒`;
+                }
+                return `${seconds} 秒`;
+            }
+
+            function renderTable(data) {
+                const items = Array.isArray(data?.items) ? data.items : [];
+                const totalCount = Number(data?.totalCount ?? 0);
+                const totalPages = Math.max(1, Number(data?.totalPages ?? 0));
+                const page = Number(data?.page ?? currentPage);
+                const pageSize = Number(data?.pageSize ?? PAGE_SIZE);
+
+                currentItems = items;
+                currentPage = page;
+
+                totalBadgeEl.textContent = String(totalCount);
+
+                const startIndex = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
+                const endIndex = Math.min(page * pageSize, totalCount);
+                paginationInfoEl.textContent = `顯示第 ${startIndex} - ${endIndex} 筆，共 ${totalCount} 筆`;
+                pageIndicatorEl.textContent = `第 ${totalCount === 0 ? 0 : page} / ${totalCount === 0 ? 0 : totalPages} 頁`;
+
+                prevPageBtn.disabled = page <= 1;
+                nextPageBtn.disabled = totalCount === 0 || page >= totalPages;
+
+                if (items.length === 0) {
+                    const emptyText = currentKeyword
+                        ? `查無符合「${window.mgrUtils.escapeHtml(currentKeyword)}」的線上 IDNO。`
+                        : '目前沒有線上有效的 Token。';
+                    tableBodyEl.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">${emptyText}</td></tr>`;
+                    return;
+                }
+
+                tableBodyEl.innerHTML = items.map(item => {
+                    const isSelf = currentUserName && item.idno && item.idno.toLowerCase() === currentUserName.toLowerCase();
+                    const selfBadge = isSelf
+                        ? '<span class="badge bg-info text-dark ms-2">目前登入</span>'
+                        : '';
+
+                    return `
+                        <tr>
+                            <td class="code-font fw-semibold">
+                                ${window.mgrUtils.escapeHtml(item.idno)}${selfBadge}
+                            </td>
+                            <td class="text-center">
+                                <span class="badge bg-light text-dark border">${window.mgrUtils.escapeHtml(item.activeTokenCount)}</span>
+                            </td>
+                            <td>${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.latestIssuedAtUtc))}</td>
+                            <td>${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.latestExpiresAtUtc))}</td>
+                            <td>
+                                <span class="badge badge-outline-warning text-dark">${window.mgrUtils.escapeHtml(formatRemainingSeconds(item.maxRemainingSeconds))}</span>
+                            </td>
+                            <td class="text-center">
+                                <div class="d-inline-flex gap-1">
+                                    <button type="button" class="btn btn-outline-primary btn-sm js-detail-btn" data-idno="${window.mgrUtils.escapeHtml(item.idno)}">
+                                        <i class="mdi mdi-eye-outline me-1"></i>檢視
+                                    </button>
+                                    <button type="button" class="btn btn-gradient-danger btn-sm js-revoke-idno-btn" data-idno="${window.mgrUtils.escapeHtml(item.idno)}">
+                                        <i class="mdi mdi-cancel me-1"></i>強制過期
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+
+                tableBodyEl.querySelectorAll('.js-detail-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const idno = btn.getAttribute('data-idno');
+                        const target = currentItems.find(x => x.idno === idno);
+                        if (target) {
+                            openDetailModal(target);
+                        }
+                    });
+                });
+
+                tableBodyEl.querySelectorAll('.js-revoke-idno-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const idno = btn.getAttribute('data-idno');
+                        const target = currentItems.find(x => x.idno === idno);
+                        if (target) {
+                            openRevokeIdnoModal(target);
+                        }
+                    });
+                });
+            }
+
+            function openRevokeIdnoModal(item) {
+                pendingRevokeItem = item;
+                revokeTargetIdnoEl.textContent = item.idno;
+                revokeTargetTokenCountEl.textContent = String(item.activeTokenCount ?? 0);
+
+                const isSelf = currentUserName && item.idno && item.idno.toLowerCase() === currentUserName.toLowerCase();
+                revokeSelfWarningEl.classList.toggle('d-none', !isSelf);
+
+                const modal = bootstrap.Modal.getOrCreateInstance(revokeModalEl);
+                modal.show();
+            }
+
+            function renderDetailModalRows(item) {
+                const tokens = Array.isArray(item?.tokens) ? item.tokens : [];
+                if (tokens.length === 0) {
+                    detailModalTableBodyEl.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">目前無有效 Token。</td></tr>';
+                    detailRevokeAllBtn.disabled = true;
+                    return;
+                }
+
+                detailRevokeAllBtn.disabled = false;
+                detailModalTableBodyEl.innerHTML = tokens.map(tokenItem => `
+                    <tr>
+                        <td class="code-font small" title="${window.mgrUtils.escapeHtml(tokenItem.maskedToken)}">${window.mgrUtils.escapeHtml(tokenItem.maskedToken)}</td>
+                        <td class="small">${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(tokenItem.issuedAtUtc))}</td>
+                        <td class="small">${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(tokenItem.expiresAtUtc))}</td>
+                        <td class="small">${window.mgrUtils.escapeHtml(formatRemainingSeconds(tokenItem.remainingSeconds))}</td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-outline-danger btn-sm js-revoke-single-btn" data-token="${window.mgrUtils.escapeHtml(tokenItem.token)}">
+                                強制過期
+                            </button>
+                        </td>
+                    </tr>
+                `).join('');
+
+                detailModalTableBodyEl.querySelectorAll('.js-revoke-single-btn').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        const tokenValue = btn.getAttribute('data-token');
+                        if (!tokenValue) {
+                            return;
+                        }
+
+                        btn.disabled = true;
+                        setDetailStatus('正在強制過期該筆 Token...', '');
+                        const res = await window.mgrUtils.callJsonApi('/api/tokens/revoke-token', 'POST', { token: tokenValue });
+                        if (!res.ok) {
+                            btn.disabled = false;
+                            setDetailStatus(res.message || '撤銷單筆 Token 失敗。', 'error');
+                            return;
+                        }
+
+                        setDetailStatus(res.message || '已強制過期該筆 Token。', 'success');
+                        setStatus(res.message || '已強制過期該筆 Token。', 'success');
+                        await loadTokens(currentPage);
+
+                        const refreshed = currentItems.find(x => x.idno === activeDetailIdno);
+                        if (refreshed) {
+                            renderDetailModalRows(refreshed);
+                        } else {
+                            renderDetailModalRows({ tokens: [] });
+                        }
+                    });
+                });
+            }
+
+            function openDetailModal(item) {
+                activeDetailIdno = item.idno;
+                detailModalIdnoEl.textContent = item.idno;
+                setDetailStatus('');
+                renderDetailModalRows(item);
+
+                const modal = bootstrap.Modal.getOrCreateInstance(detailModalEl);
+                modal.show();
+            }
+
+            async function loadTokens(page = 1) {
+                setStatus('載入線上 Token 清單中...', '');
+                tableBodyEl.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">載入中...</td></tr>';
+
+                const params = new URLSearchParams({
+                    page: String(page),
+                    pageSize: String(PAGE_SIZE)
+                });
+                if (currentKeyword) {
+                    params.set('idno', currentKeyword);
+                }
+
+                const res = await window.mgrUtils.callJsonApi(`/api/tokens?${params.toString()}`, 'GET');
+                if (!res.ok) {
+                    setStatus(res.message || '載入線上 Token 清單失敗。', 'error');
+                    tableBodyEl.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">${window.mgrUtils.escapeHtml(res.message || '載入失敗')}</td></tr>`;
+                    return;
+                }
+
+                setStatus('', '');
+                renderTable(res.data);
+            }
+
+            confirmRevokeIdnoBtn.addEventListener('click', async () => {
+                if (!pendingRevokeItem) {
+                    return;
+                }
+
+                confirmRevokeIdnoBtn.disabled = true;
+                const targetIdno = pendingRevokeItem.idno;
+                const res = await window.mgrUtils.callJsonApi('/api/tokens/revoke-idno', 'POST', { idno: targetIdno });
+                confirmRevokeIdnoBtn.disabled = false;
+
+                bootstrap.Modal.getOrCreateInstance(revokeModalEl).hide();
+                if (!res.ok) {
+                    setStatus(res.message || '強制過期失敗。', 'error');
+                    return;
+                }
+
+                setStatus(res.message || `已強制過期 IDNO「${targetIdno}」的 Token。`, 'success');
+                await loadTokens(currentPage);
+
+                if (activeDetailIdno === targetIdno) {
+                    bootstrap.Modal.getOrCreateInstance(detailModalEl).hide();
+                    activeDetailIdno = null;
+                }
+            });
+
+            detailRevokeAllBtn.addEventListener('click', () => {
+                if (!activeDetailIdno) {
+                    return;
+                }
+
+                const target = currentItems.find(x => x.idno === activeDetailIdno);
+                if (target) {
+                    openRevokeIdnoModal(target);
+                }
+            });
+
+            searchForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                currentKeyword = searchInput.value.trim();
+                loadTokens(1);
+            });
+
+            clearSearchBtn.addEventListener('click', () => {
+                searchInput.value = '';
+                currentKeyword = '';
+                loadTokens(1);
+            });
+
+            reloadBtn.addEventListener('click', () => {
+                loadTokens(currentPage);
+            });
+
+            prevPageBtn.addEventListener('click', () => {
+                if (currentPage > 1) {
+                    loadTokens(currentPage - 1);
+                }
+            });
+
+            nextPageBtn.addEventListener('click', () => {
+                loadTokens(currentPage + 1);
+            });
+
+            loadTokens(1);
+        })();
+    </script>
+}

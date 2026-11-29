@@ -4,50 +4,62 @@ using System.Text.Json;
 using gd.Core;
 using gd.Util;
 using NLog;
+using ssoproxy.Core;
+using ssoproxy.Models;
 using ssoproxy.Repository.Redis;
 
 namespace ssoproxy.Services.Auth;
 
 /// <summary>
-/// 負責處理 token 的驗證、儲存與移除邏輯，並與 Redis 資料庫進行互動。
+/// 負責處理 token 的驗證、儲存、線上索引維護、查詢與強制過期移除邏輯。
 /// </summary>
 public class TokenService : ITokenService
 {
+    public const string ActiveIdnosRedisKey = "ssoproxy:tokens:active_idnos";
+    public const string IdnoTokensRedisKeyPrefix = "ssoproxy:tokens:idno:";
+    private const int DefaultPageSize = 100;
+    private const int MaxPageSize = 200;
+
     private readonly IRedisDatabase _redisDb;
-
-    /// <summary>
-    ///  Token 的有效期限，單位為分鐘。此值可從 appsettings.json 中的 "TokenExpiryMinutes" 設定取得，若未設定則預設為 30 分鐘。
-    ///  這個常數用於在產生 JWE Token 時設定其過期時間，並在驗證 Token 時檢查其是否已過期。若需要更改 Token 的有效期限，可以在 appsettings.json 中修改 "TokenExpiryMinutes" 的值，或直接修改此常數的值。
-    ///  注意：若要在程式中動態調整 Token 的有效期限，建議將此常數改為從設定檔讀取，而不是硬編碼在程式中，以便於在不同環境下進行配置。
-    /// </summary>
     private readonly int _tokenExpiryMinutes = 30;
-
-    private readonly string _jweSecret = "sso-development-jwe-secret-32-bytes"; // 預設的 JWE 秘密金鑰，應從設定檔讀取
+    private readonly string _jweSecret = "sso-development-jwe-secret-32-bytes";
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public TokenService(IRedisDatabase redisDb, IConfiguration configuration)
     {
         _redisDb = redisDb;
-        // 從 appsettings.json 中讀取 TokenExpiryMinutes 的設定值，若未設定則使用預設值 30
-        _tokenExpiryMinutes = configuration.GetValue<int>("Jwe.TokenExpiryMinutes", 30);
-        // 從 appsettings.json 中讀取 _jweSecret 的設定值，若未設定則使用預設值
-        _jweSecret = configuration.GetValue<string>("Jwe.Secret", _jweSecret);
-    }
 
+        var configuredExpiry = configuration.GetValue<int?>("Jwe:TokenExpiryMinutes")
+            ?? configuration.GetValue<int?>("Jwe.TokenExpiryMinutes");
+        if (configuredExpiry.HasValue && configuredExpiry.Value > 0)
+        {
+            _tokenExpiryMinutes = configuredExpiry.Value;
+        }
+
+        var configuredSecret = configuration["Jwe:Secret"] ?? configuration["Jwe.Secret"];
+        if (!Util.IsEmpty(configuredSecret))
+        {
+            _jweSecret = configuredSecret!;
+        }
+    }
 
     public async Task<string?> ValidateTokenAsync(string? authHeader)
     {
-        Profiler profiler = new Profiler();
-        _logger.Trace(profiler.StartLog("Validating token. AuthHeader: {0}"), authHeader);
-        if (string.IsNullOrEmpty(authHeader))
+        var profiler = new Profiler(nameof(TokenService));
+        var inputParams = new { Method = nameof(ValidateTokenAsync), AuthHeader = authHeader };
+        _logger.Trace(profiler.StartLog("Validating token. Input: {@Input}"), inputParams);
+
+        if (Util.IsEmpty(authHeader))
         {
+            _logger.Info(profiler.StopLog("Empty authHeader. Input: {@Input}, Output: null"), inputParams);
             return null;
         }
 
-        string token = authHeader.Replace("Bearer ", "", StringComparison.OrdinalIgnoreCase).Trim();
+        var token = authHeader!.Replace("Bearer ", "", StringComparison.OrdinalIgnoreCase).Trim();
         _logger.Debug("[SSO_TOKEN_VALIDATION] Extracted token: {0}", token);
-        if (string.IsNullOrEmpty(token))
+        if (Util.IsEmpty(token))
         {
+            _logger.Info(profiler.StopLog("Empty extracted token. Input: {@Input}, Output: null"), inputParams);
             return null;
         }
 
@@ -55,51 +67,272 @@ public class TokenService : ITokenService
         {
             if (!CheckJWEToken(token))
             {
-                throw new GDException(ssoproxy.Core.SsoProxyCode.InvalidToken);
+                throw new GDException(SsoProxyCode.InvalidToken);
             }
 
             var userInfo = await _redisDb.GetStringAsync(token);
             _logger.Info("[SSO_TOKEN_VALIDATION] Token validation result: {0}", userInfo);
-            if (string.IsNullOrEmpty(userInfo))
+            if (Util.IsEmpty(userInfo))
             {
-                throw new GDException(ssoproxy.Core.SsoProxyCode.InvalidToken);
+                throw new GDException(SsoProxyCode.InvalidToken);
             }
-            _logger.Info(profiler.StopLog("Token validation completed successfully. Token: {0}, userInfo: {1}"), token, userInfo);
+
+            _logger.Info(profiler.StopLog("Token validation completed successfully. Input: {@Input}, Output: {UserInfo}"), inputParams, userInfo);
             return userInfo;
         }
-        catch (GDException)
+        catch (GDException ex)
         {
+            _logger.Error(ex, profiler.StopLog("Token validation failed. Input: {@Input}"), inputParams);
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            throw new GDException(ssoproxy.Core.SsoProxyCode.RedisConnectionError);
+            _logger.Error(ex, profiler.StopLog("Redis error during token validation. Input: {@Input}"), inputParams);
+            throw new GDException(SsoProxyCode.RedisConnectionError, ex);
         }
     }
 
     public async Task AddTokenAsync(string token, string userJson, TimeSpan? expiry = null)
     {
-        if (string.IsNullOrEmpty(token))
-        {
-            throw new ArgumentException("token is required", nameof(token));
-        }
+        var profiler = new Profiler(nameof(TokenService));
+        var inputParams = new { Method = nameof(AddTokenAsync), Token = token, Expiry = expiry };
+        _logger.Trace(profiler.StartLog("Adding token to Redis. Input: {@Input}"), inputParams);
 
-        if (userJson is null)
+        try
         {
-            throw new ArgumentNullException(nameof(userJson));
-        }
+            if (Util.IsEmpty(token))
+            {
+                throw new GDException(GDExCode.InvalidInput);
+            }
 
-        await _redisDb.SetStringAsync(token, userJson, expiry);
+            if (userJson is null)
+            {
+                throw new GDException(GDExCode.InvalidInput);
+            }
+
+            var effectiveExpiry = expiry ?? TimeSpan.FromMinutes(_tokenExpiryMinutes);
+            await _redisDb.SetStringAsync(token, userJson, effectiveExpiry);
+
+            if (TryReadTokenMetadata(token, out var idno, out _, out var expiresAtUtc) && !Util.IsEmpty(idno))
+            {
+                var idnoKey = GetIdnoTokensKey(idno);
+                await _redisDb.SetAddAsync(idnoKey, token, effectiveExpiry);
+
+                var expiryUnix = (expiresAtUtc ?? DateTimeOffset.UtcNow.Add(effectiveExpiry)).ToUnixTimeSeconds();
+                var existingScore = await _redisDb.SortedSetScoreAsync(ActiveIdnosRedisKey, idno);
+                if (!existingScore.HasValue || expiryUnix > existingScore.Value)
+                {
+                    await _redisDb.SortedSetAddAsync(ActiveIdnosRedisKey, idno, expiryUnix);
+                }
+            }
+
+            _logger.Info(profiler.StopLog("Added token and updated index. Input: {@Input}, Output: void"), inputParams);
+        }
+        catch (GDException ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Failed to add token. Input: {@Input}"), inputParams);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Redis error while adding token. Input: {@Input}"), inputParams);
+            throw new GDException(SsoProxyCode.RedisConnectionError, ex);
+        }
     }
 
     public async Task<bool> RemoveTokenAsync(string token)
     {
-        if (string.IsNullOrEmpty(token))
-        {
-            return false;
-        }
+        var profiler = new Profiler(nameof(TokenService));
+        var inputParams = new { Method = nameof(RemoveTokenAsync), Token = token };
+        _logger.Trace(profiler.StartLog("Removing token from Redis. Input: {@Input}"), inputParams);
 
-        return await _redisDb.RemoveAsync(token);
+        try
+        {
+            if (Util.IsEmpty(token))
+            {
+                _logger.Info(profiler.StopLog("Empty token ignored. Input: {@Input}, Output: false"), inputParams);
+                return false;
+            }
+
+            var removed = await _redisDb.RemoveAsync(token);
+
+            if (TryReadTokenMetadata(token, out var idno, out _, out _) && !Util.IsEmpty(idno))
+            {
+                await CleanupIdnoIndexAfterTokenRemovalAsync(idno, token);
+            }
+
+            _logger.Info(profiler.StopLog("Removed token from Redis. Input: {@Input}, Output: {Removed}"), inputParams, removed);
+            return removed;
+        }
+        catch (GDException ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Failed to remove token. Input: {@Input}"), inputParams);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Redis error while removing token. Input: {@Input}"), inputParams);
+            throw new GDException(SsoProxyCode.RedisConnectionError, ex);
+        }
+    }
+
+    public async Task<OnlineTokenPageResult> GetOnlineIdnosAsync(string? idnoKeyword = null, int page = 1, int pageSize = DefaultPageSize)
+    {
+        var profiler = new Profiler(nameof(TokenService));
+        var normalizedPage = page < 1 ? 1 : page;
+        var normalizedPageSize = pageSize < 1 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+        var normalizedKeyword = Util.IsEmpty(idnoKeyword) ? null : idnoKeyword!.Trim();
+        var inputParams = new
+        {
+            Method = nameof(GetOnlineIdnosAsync),
+            IdnoKeyword = normalizedKeyword,
+            Page = normalizedPage,
+            PageSize = normalizedPageSize
+        };
+        _logger.Trace(profiler.StartLog("Querying online idnos. Input: {@Input}"), inputParams);
+
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var nowUnix = now.ToUnixTimeSeconds();
+            await _redisDb.SortedSetRemoveRangeByScoreAsync(ActiveIdnosRedisKey, double.NegativeInfinity, nowUnix);
+
+            var activeIdnos = await _redisDb.SortedSetRangeByScoreDescendingAsync(ActiveIdnosRedisKey);
+            IEnumerable<string> filteredIdnos = activeIdnos;
+            if (!Util.IsEmpty(normalizedKeyword))
+            {
+                filteredIdnos = activeIdnos.Where(id => id.Contains(normalizedKeyword!, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var liveSummaries = new List<OnlineIdnoSummary>();
+            foreach (var idno in filteredIdnos)
+            {
+                var summary = await BuildLiveIdnoSummaryAsync(idno, now);
+                if (summary is not null)
+                {
+                    liveSummaries.Add(summary);
+                }
+            }
+
+            var totalCount = liveSummaries.Count;
+            var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling((double)totalCount / normalizedPageSize);
+            var pagedItems = liveSummaries
+                .Skip((normalizedPage - 1) * normalizedPageSize)
+                .Take(normalizedPageSize)
+                .ToList();
+
+            var result = new OnlineTokenPageResult
+            {
+                Page = normalizedPage,
+                PageSize = normalizedPageSize,
+                TotalCount = totalCount,
+                TotalPages = totalPages,
+                Items = pagedItems
+            };
+
+            _logger.Info(
+                profiler.StopLog("Queried online idnos. Input: {@Input}, OutputCount: {Count}, TotalCount: {TotalCount}"),
+                inputParams,
+                pagedItems.Count,
+                totalCount);
+            return result;
+        }
+        catch (GDException ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Failed to query online idnos. Input: {@Input}"), inputParams);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Redis error while querying online idnos. Input: {@Input}"), inputParams);
+            throw new GDException(SsoProxyCode.RedisConnectionError, ex);
+        }
+    }
+
+    public async Task<RevokeIdnoTokensResult> RevokeTokensByIdnoAsync(string idno)
+    {
+        var profiler = new Profiler(nameof(TokenService));
+        var inputParams = new { Method = nameof(RevokeTokensByIdnoAsync), Idno = idno };
+        _logger.Trace(profiler.StartLog("Revoking all tokens for idno. Input: {@Input}"), inputParams);
+
+        try
+        {
+            if (Util.IsEmpty(idno))
+            {
+                throw new GDException(GDExCode.InvalidInput);
+            }
+
+            var trimmedIdno = idno.Trim();
+            var idnoKey = GetIdnoTokensKey(trimmedIdno);
+            var tokens = await _redisDb.SetMembersAsync(idnoKey);
+
+            var revokedCount = 0;
+            foreach (var token in tokens)
+            {
+                if (await _redisDb.RemoveAsync(token))
+                {
+                    revokedCount++;
+                }
+            }
+
+            await _redisDb.RemoveAsync(idnoKey);
+            await _redisDb.SortedSetRemoveAsync(ActiveIdnosRedisKey, trimmedIdno);
+
+            var result = new RevokeIdnoTokensResult
+            {
+                Idno = trimmedIdno,
+                RevokedCount = revokedCount,
+                RevokedAtUtc = DateTimeOffset.UtcNow
+            };
+
+            _logger.Info(profiler.StopLog("Revoked all tokens for idno. Input: {@Input}, Output: {@Output}"), inputParams, result);
+            return result;
+        }
+        catch (GDException ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Failed to revoke tokens for idno. Input: {@Input}"), inputParams);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Redis error while revoking tokens for idno. Input: {@Input}"), inputParams);
+            throw new GDException(SsoProxyCode.RedisConnectionError, ex);
+        }
+    }
+
+    public async Task<RevokeSingleTokenResult> RevokeSingleTokenAsync(string token)
+    {
+        var profiler = new Profiler(nameof(TokenService));
+        var inputParams = new { Method = nameof(RevokeSingleTokenAsync), Token = token };
+        _logger.Trace(profiler.StartLog("Revoking single token. Input: {@Input}"), inputParams);
+
+        try
+        {
+            if (Util.IsEmpty(token))
+            {
+                throw new GDException(GDExCode.InvalidInput);
+            }
+
+            var removed = await RemoveTokenAsync(token.Trim());
+            var result = new RevokeSingleTokenResult
+            {
+                Revoked = removed,
+                RevokedAtUtc = DateTimeOffset.UtcNow
+            };
+
+            _logger.Info(profiler.StopLog("Revoked single token. Input: {@Input}, Output: {@Output}"), inputParams, result);
+            return result;
+        }
+        catch (GDException ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Failed to revoke single token. Input: {@Input}"), inputParams);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("Redis error while revoking single token. Input: {@Input}"), inputParams);
+            throw new GDException(SsoProxyCode.RedisConnectionError, ex);
+        }
     }
 
     public string GenerateJweToken(params string[] idno)
@@ -130,40 +363,143 @@ public class TokenService : ITokenService
         return string.Join('.', encodedHeader, encodedEncryptedKey, encodedIv, encodedCiphertext, encodedTag);
     }
 
-    private static string Base64UrlEncode(byte[] value)
-    {
-        return Convert.ToBase64String(value)
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_');
-    }
-
-    private static string Base64UrlDecode(string value)
-    {
-        var padding = value.Length % 4;
-        if (padding > 0)
-        {
-            value += new string('=', 4 - padding);
-        }
-
-        return Encoding.UTF8.GetString(Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/')));
-    }
-
-    private static byte[] Base64UrlDecodeBytes(string value)
-    {
-        var normalized = value.Replace('-', '+').Replace('_', '/');
-        var padding = normalized.Length % 4;
-        if (padding > 0)
-        {
-            normalized += new string('=', 4 - padding);
-        }
-
-        return Convert.FromBase64String(normalized);
-    }
-
     public bool CheckJWEToken(string token)
     {
-        if (string.IsNullOrWhiteSpace(token))
+        if (!TryReadTokenMetadata(token, out var idno, out _, out var expiresAtUtc))
+        {
+            return false;
+        }
+
+        if (Util.IsEmpty(idno) || !expiresAtUtc.HasValue)
+        {
+            return false;
+        }
+
+        return DateTimeOffset.UtcNow <= expiresAtUtc.Value;
+    }
+
+    private async Task<OnlineIdnoSummary?> BuildLiveIdnoSummaryAsync(string idno, DateTimeOffset now)
+    {
+        var idnoKey = GetIdnoTokensKey(idno);
+        var tokens = await _redisDb.SetMembersAsync(idnoKey);
+        if (tokens.Length == 0)
+        {
+            await _redisDb.SortedSetRemoveAsync(ActiveIdnosRedisKey, idno);
+            return null;
+        }
+
+        var activeDetails = new List<ActiveTokenDetail>();
+        foreach (var token in tokens)
+        {
+            var ttl = await _redisDb.GetTimeToLiveAsync(token);
+            var exists = ttl.HasValue || await _redisDb.KeyExistsAsync(token);
+            if (!exists)
+            {
+                await _redisDb.SetRemoveAsync(idnoKey, token);
+                continue;
+            }
+
+            TryReadTokenMetadata(token, out _, out var issuedAtUtc, out var tokenExpiresAtUtc);
+            var effectiveExpiresAtUtc = ttl.HasValue
+                ? now.Add(ttl.Value)
+                : tokenExpiresAtUtc;
+
+            var remainingSeconds = ttl.HasValue
+                ? Math.Max(0L, (long)Math.Ceiling(ttl.Value.TotalSeconds))
+                : effectiveExpiresAtUtc.HasValue
+                    ? Math.Max(0L, (long)Math.Ceiling((effectiveExpiresAtUtc.Value - now).TotalSeconds))
+                    : 0L;
+
+            if (effectiveExpiresAtUtc.HasValue && remainingSeconds <= 0)
+            {
+                await _redisDb.RemoveAsync(token);
+                await _redisDb.SetRemoveAsync(idnoKey, token);
+                continue;
+            }
+
+            activeDetails.Add(new ActiveTokenDetail
+            {
+                Token = token,
+                MaskedToken = MaskTokenPreview(token),
+                IssuedAtUtc = issuedAtUtc,
+                ExpiresAtUtc = effectiveExpiresAtUtc,
+                RemainingSeconds = remainingSeconds
+            });
+        }
+
+        if (Util.IsEmpty(activeDetails))
+        {
+            await _redisDb.RemoveAsync(idnoKey);
+            await _redisDb.SortedSetRemoveAsync(ActiveIdnosRedisKey, idno);
+            return null;
+        }
+
+        var orderedDetails = activeDetails
+            .OrderByDescending(x => x.RemainingSeconds)
+            .ToList();
+
+        return new OnlineIdnoSummary
+        {
+            Idno = idno,
+            ActiveTokenCount = orderedDetails.Count,
+            LatestIssuedAtUtc = orderedDetails.Max(x => x.IssuedAtUtc),
+            LatestExpiresAtUtc = orderedDetails.Max(x => x.ExpiresAtUtc),
+            MaxRemainingSeconds = orderedDetails.Max(x => x.RemainingSeconds),
+            Tokens = orderedDetails
+        };
+    }
+
+    private async Task CleanupIdnoIndexAfterTokenRemovalAsync(string idno, string removedToken)
+    {
+        var idnoKey = GetIdnoTokensKey(idno);
+        await _redisDb.SetRemoveAsync(idnoKey, removedToken);
+
+        var remainingTokens = await _redisDb.SetMembersAsync(idnoKey);
+        var hasLiveToken = false;
+        long maxExpiryUnix = 0;
+
+        foreach (var candidate in remainingTokens)
+        {
+            var ttl = await _redisDb.GetTimeToLiveAsync(candidate);
+            var exists = ttl.HasValue || await _redisDb.KeyExistsAsync(candidate);
+            if (!exists)
+            {
+                await _redisDb.SetRemoveAsync(idnoKey, candidate);
+                continue;
+            }
+
+            hasLiveToken = true;
+            var expiryUnix = ttl.HasValue
+                ? DateTimeOffset.UtcNow.Add(ttl.Value).ToUnixTimeSeconds()
+                : DateTimeOffset.UtcNow.AddMinutes(_tokenExpiryMinutes).ToUnixTimeSeconds();
+            if (expiryUnix > maxExpiryUnix)
+            {
+                maxExpiryUnix = expiryUnix;
+            }
+        }
+
+        if (!hasLiveToken)
+        {
+            await _redisDb.RemoveAsync(idnoKey);
+            await _redisDb.SortedSetRemoveAsync(ActiveIdnosRedisKey, idno);
+        }
+        else if (maxExpiryUnix > 0)
+        {
+            await _redisDb.SortedSetAddAsync(ActiveIdnosRedisKey, idno, maxExpiryUnix);
+        }
+    }
+
+    private bool TryReadTokenMetadata(
+        string token,
+        out string idno,
+        out DateTimeOffset? issuedAtUtc,
+        out DateTimeOffset? expiresAtUtc)
+    {
+        idno = string.Empty;
+        issuedAtUtc = null;
+        expiresAtUtc = null;
+
+        if (Util.IsEmpty(token))
         {
             return false;
         }
@@ -203,28 +539,82 @@ public class TokenService : ITokenService
 
             var payloadJson = Encoding.UTF8.GetString(plaintext);
             using var payloadDoc = JsonDocument.Parse(payloadJson);
-            if (!payloadDoc.RootElement.TryGetProperty("sub", out var subProperty) ||
-                !payloadDoc.RootElement.TryGetProperty("exp", out var expProperty))
+            if (!payloadDoc.RootElement.TryGetProperty("sub", out var subProperty))
             {
                 return false;
             }
 
             var sub = subProperty.GetString();
-            if (string.IsNullOrWhiteSpace(sub))
+            if (Util.IsEmpty(sub))
             {
                 return false;
             }
 
-            if (!long.TryParse(expProperty.GetRawText().Trim('"'), out var expUnix))
+            idno = sub!.Trim();
+
+            if (payloadDoc.RootElement.TryGetProperty("iat", out var iatProperty) &&
+                long.TryParse(iatProperty.GetRawText().Trim('"'), out var iatUnix))
             {
-                return false;
+                issuedAtUtc = DateTimeOffset.FromUnixTimeSeconds(iatUnix);
             }
 
-            return DateTimeOffset.UtcNow.ToUnixTimeSeconds() <= expUnix;
+            if (payloadDoc.RootElement.TryGetProperty("exp", out var expProperty) &&
+                long.TryParse(expProperty.GetRawText().Trim('"'), out var expUnix))
+            {
+                expiresAtUtc = DateTimeOffset.FromUnixTimeSeconds(expUnix);
+            }
+
+            return true;
         }
         catch (Exception)
         {
             return false;
         }
+    }
+
+    private static string GetIdnoTokensKey(string idno)
+    {
+        return $"{IdnoTokensRedisKeyPrefix}{idno.Trim()}";
+    }
+
+    private static string MaskTokenPreview(string token)
+    {
+        if (token.Length <= 24)
+        {
+            return token;
+        }
+
+        return $"{token[..12]}...{token[^8..]}";
+    }
+
+    private static string Base64UrlEncode(byte[] value)
+    {
+        return Convert.ToBase64String(value)
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+    }
+
+    private static string Base64UrlDecode(string value)
+    {
+        var padding = value.Length % 4;
+        if (padding > 0)
+        {
+            value += new string('=', 4 - padding);
+        }
+
+        return Encoding.UTF8.GetString(Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/')));
+    }
+
+    private static byte[] Base64UrlDecodeBytes(string value)
+    {
+        var normalized = value.Replace('-', '+').Replace('_', '/');
+        var padding = normalized.Length % 4;
+        if (padding > 0)
+        {
+            normalized += new string('=', 4 - padding);
+        }
+
+        return Convert.FromBase64String(normalized);
     }
 }

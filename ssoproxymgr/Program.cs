@@ -55,6 +55,7 @@ builder.Services.AddSingleton<ssoproxymgr.Repository.StopIndustry.IStopIndustryD
 builder.Services.AddSingleton<ssoproxymgr.Services.ReverseProxyManagerService>();
 builder.Services.AddSingleton<ssoproxymgr.Services.BulletinBoardService>();
 builder.Services.AddSingleton<ssoproxymgr.Services.StopIndustryService>();
+builder.Services.AddSingleton<ssoproxymgr.Services.ITokenManagerService, ssoproxymgr.Services.TokenManagerService>();
 
 var app = builder.Build();
 
