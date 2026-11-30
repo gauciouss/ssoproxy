@@ -20,6 +20,25 @@ public class StopIndustryApiController : ControllerBase
         _service = service;
     }
 
+    [HttpGet("options")]
+    public async Task<ActionResult<List<IndustryOptionModel>>> GetOptions()
+    {
+        var profiler = new Profiler("ssoproxymgr.Controllers.StopIndustryApiController.GetOptions");
+        _logger.Trace(profiler.StartLog("params: (none)"));
+
+        try
+        {
+            var result = await _service.GetIndustryOptionsAsync();
+            _logger.Info(profiler.StopLog("params: (none), result={@Result}"), result);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: (none), error={Error}"), ex.Message);
+            throw;
+        }
+    }
+
     [HttpGet]
     public async Task<ActionResult<List<StopIndustryModel>>> GetAll()
     {
