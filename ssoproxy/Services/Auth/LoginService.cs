@@ -83,6 +83,8 @@ public class LoginService : ILoginService
                 throw new GDException(SsoProxyCode.AccountLocked);
             }
 
+            // 檢查是否為模擬帳號或管理者帳號
+            // TODO 之後這裡要改call中台
             var isLegacySsoUser = string.Equals(normalizedIdno, "Y789000130", StringComparison.Ordinal) &&
                                   string.Equals(password, "0000", StringComparison.Ordinal);
 
@@ -131,6 +133,9 @@ public class LoginService : ILoginService
         }
     }
 
+    /// <summary>
+    /// 取得使用者帳號資料
+    /// </summary>
     private string BuildUserProfileJson()
     {
         var runMode = _configuration["mode"];
