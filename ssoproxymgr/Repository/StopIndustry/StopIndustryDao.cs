@@ -15,6 +15,60 @@ public sealed class StopIndustryDao : IStopIndustryDao
         _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
+    public async Task<List<IndustryMasterRecord>> GetIndustriesAsync()
+    {
+        var profiler = new Profiler("ssoproxymgr.Repository.StopIndustry.StopIndustryDao.GetIndustriesAsync");
+        _logger.Trace(profiler.StartLog("params: (none)"));
+
+        try
+        {
+            var result = await QueryListAsync(
+                """
+                SELECT industry_id, industry_name, sort_order, is_enabled, created_at, updated_at
+                FROM dbo.industries
+                WHERE is_enabled = 1
+                ORDER BY sort_order ASC, industry_id ASC;
+                """,
+                MapIndustryRecord);
+
+            _logger.Info(profiler.StopLog("params: (none), result={@Result}"), result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: (none), error={Error}"), ex.Message);
+            throw;
+        }
+    }
+
+    public async Task<IndustryMasterRecord?> GetIndustryByIdAsync(string industryId)
+    {
+        var profiler = new Profiler("ssoproxymgr.Repository.StopIndustry.StopIndustryDao.GetIndustryByIdAsync");
+        _logger.Trace(profiler.StartLog("params: industryId={IndustryId}"), industryId);
+
+        try
+        {
+            var items = await QueryListAsync(
+                """
+                SELECT industry_id, industry_name, sort_order, is_enabled, created_at, updated_at
+                FROM dbo.industries
+                WHERE UPPER(industry_id) = UPPER(@industryId)
+                  AND is_enabled = 1;
+                """,
+                MapIndustryRecord,
+                new { industryId });
+
+            var result = items.FirstOrDefault();
+            _logger.Info(profiler.StopLog("params: industryId={IndustryId}, result={@Result}"), industryId, result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: industryId={IndustryId}, error={Error}"), industryId, ex.Message);
+            throw;
+        }
+    }
+
     public async Task<List<StopIndustryRecord>> GetAllAsync()
     {
         var profiler = new Profiler("ssoproxymgr.Repository.StopIndustry.StopIndustryDao.GetAllAsync");
@@ -133,6 +187,34 @@ public sealed class StopIndustryDao : IStopIndustryDao
         catch (Exception ex)
         {
             _logger.Error(ex, profiler.StopLog("params: industryId={IndustryId}, error={Error}"), industryId, ex.Message);
+            throw;
+        }
+    }
+
+    private static IndustryMasterRecord MapIndustryRecord(DbDataReader reader)
+    {
+        var profiler = new Profiler("ssoproxymgr.Repository.StopIndustry.StopIndustryDao.MapIndustryRecord");
+        var fieldCount = reader?.FieldCount ?? 0;
+        _logger.Trace(profiler.StartLog("params: readerFieldCount={FieldCount}"), fieldCount);
+
+        try
+        {
+            ArgumentNullException.ThrowIfNull(reader);
+
+            var result = new IndustryMasterRecord(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetInt32(2),
+                reader.GetBoolean(3),
+                reader.GetDateTime(4),
+                reader.GetDateTime(5));
+
+            _logger.Info(profiler.StopLog("params: readerFieldCount={FieldCount}, result={@Result}"), fieldCount, result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: readerFieldCount={FieldCount}, error={Error}"), fieldCount, ex.Message);
             throw;
         }
     }

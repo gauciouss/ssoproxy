@@ -15,15 +15,27 @@ public sealed class StopIndustryService
         _dao = dao ?? throw new ArgumentNullException(nameof(dao));
     }
 
-    public async Task<List<StopIndustryModel>> GetAllAsync()
+    /// <summary>
+    /// 取得所有業種選項
+    /// </summary>
+    /// <returns></returns>
+    public async Task<List<IndustryOptionModel>> GetIndustryOptionsAsync()
     {
-        var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.GetAllAsync");
+        var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.GetIndustryOptionsAsync");
         _logger.Trace(profiler.StartLog("params: (none)"));
 
         try
         {
-            var records = await _dao.GetAllAsync();
-            var result = records.Select(MapModel).ToList();
+            var industries = await _dao.GetIndustriesAsync();
+            var result = industries
+                .Select(x => new IndustryOptionModel
+                {
+                    IndustryId = x.IndustryId,
+                    IndustryName = x.IndustryName,
+                    SortOrder = x.SortOrder
+                })
+                .ToList();
+
             _logger.Info(profiler.StopLog("params: (none), result={@Result}"), result);
             return result;
         }
@@ -34,6 +46,40 @@ public sealed class StopIndustryService
         }
     }
 
+    public async Task<List<StopIndustryModel>> GetAllAsync()
+    {
+        var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.GetAllAsync");
+        _logger.Trace(profiler.StartLog("params: (none)"));
+
+        try
+        {
+            var industries = await _dao.GetIndustriesAsync();
+            var records = await _dao.GetAllAsync();
+            var recordMap = records
+                .GroupBy(x => x.IndustryId.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            var result = industries
+                .Select(industry => recordMap.TryGetValue(industry.IndustryId.Trim(), out var record)
+                    ? MapModel(record, industry)
+                    : CreateUnconfiguredModel(industry))
+                .ToList();
+
+            _logger.Info(profiler.StopLog("params: (none), result={@Result}"), result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, profiler.StopLog("params: (none), error={Error}"), ex.Message);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 取得指定停站業種設定
+    /// </summary>
+    /// <param name="industryId"></param>
+    /// <returns></returns>
     public async Task<StopIndustryModel?> GetByIdAsync(string industryId)
     {
         var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.GetByIdAsync");
@@ -47,8 +93,15 @@ public sealed class StopIndustryService
                 return null;
             }
 
-            var record = await _dao.GetByIdAsync(industryId.Trim());
-            var result = record is null ? null : MapModel(record);
+            var industry = await _dao.GetIndustryByIdAsync(industryId.Trim());
+            if (industry is null)
+            {
+                _logger.Info(profiler.StopLog("params: industryId={IndustryId}, result=null"), industryId);
+                return null;
+            }
+
+            var record = await _dao.GetByIdAsync(industry.IndustryId);
+            var result = record is null ? null : MapModel(record, industry);
             _logger.Info(profiler.StopLog("params: industryId={IndustryId}, result={@Result}"), industryId, result);
             return result;
         }
@@ -59,6 +112,11 @@ public sealed class StopIndustryService
         }
     }
 
+    /// <summary>
+    /// 新增或更新業種設定
+    /// </summary>
+    /// <param name="request"></param>
+    /// <returns></returns>
     public async Task<StopIndustryModel> SaveAsync(StopIndustryUpsertRequest request)
     {
         var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.SaveAsync");
@@ -66,10 +124,10 @@ public sealed class StopIndustryService
 
         try
         {
-            ValidateRequest(request);
+            var industry = await ValidateRequestAsync(request);
 
-            var industryId = request.IndustryId.Trim();
-            var industryName = request.IndustryName.Trim();
+            var industryId = industry.IndustryId;
+            var industryName = industry.IndustryName;
             var now = DateTime.UtcNow;
 
             await _dao.UpsertAsync(new StopIndustryRecord(
@@ -86,6 +144,7 @@ public sealed class StopIndustryService
                 {
                     IndustryId = industryId,
                     IndustryName = industryName,
+                    IsConfigured = true,
                     IsEnabled = request.IsEnabled,
                     StartTime = request.StartTime,
                     EndTime = request.EndTime,
@@ -103,6 +162,11 @@ public sealed class StopIndustryService
         }
     }
 
+    /// <summary>
+    /// 刪除停站業種設定
+    /// </summary>
+    /// <param name="industryId"></param>
+    /// <returns></returns>
     public async Task<bool> DeleteAsync(string industryId)
     {
         var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.DeleteAsync");
@@ -116,7 +180,14 @@ public sealed class StopIndustryService
                 return false;
             }
 
-            var affected = await _dao.DeleteAsync(industryId.Trim());
+            var industry = await _dao.GetIndustryByIdAsync(industryId.Trim());
+            if (industry is null)
+            {
+                _logger.Info(profiler.StopLog("params: industryId={IndustryId}, result=false"), industryId);
+                return false;
+            }
+
+            var affected = await _dao.DeleteAsync(industry.IndustryId);
             var result = affected > 0;
             _logger.Info(profiler.StopLog("params: industryId={IndustryId}, result={Result}"), industryId, result);
             return result;
@@ -128,9 +199,9 @@ public sealed class StopIndustryService
         }
     }
 
-    private static void ValidateRequest(StopIndustryUpsertRequest request)
+    private async Task<IndustryMasterRecord> ValidateRequestAsync(StopIndustryUpsertRequest request)
     {
-        var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.ValidateRequest");
+        var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.ValidateRequestAsync");
         _logger.Trace(profiler.StartLog("params: request={@Request}"), request);
 
         try
@@ -142,19 +213,15 @@ public sealed class StopIndustryService
                 throw new ArgumentException("業種代碼不可為空。");
             }
 
-            if (request.IndustryId.Trim().Length > 128)
+            var trimmedId = request.IndustryId.Trim();
+            var industry = await _dao.GetIndustryByIdAsync(trimmedId);
+            if (industry is null)
             {
-                throw new ArgumentException("業種代碼長度不可超過 128 字元。");
-            }
-
-            if (string.IsNullOrWhiteSpace(request.IndustryName))
-            {
-                throw new ArgumentException("業種名稱不可為空。");
-            }
-
-            if (request.IndustryName.Trim().Length > 128)
-            {
-                throw new ArgumentException("業種名稱長度不可超過 128 字元。");
+                var allowed = await _dao.GetIndustriesAsync();
+                var allowedText = allowed.Count > 0
+                    ? $"，目前資料庫啟用業種：{string.Join("、", allowed.Select(x => $"{x.IndustryId}（{x.IndustryName}）"))}"
+                    : "，目前資料庫 industries 尚無啟用中的業種資料";
+                throw new ArgumentException($"業種代碼「{trimmedId}」不存在於業種主檔或未啟用{allowedText}。");
             }
 
             if (request.StartTime == default || request.EndTime == default)
@@ -167,7 +234,8 @@ public sealed class StopIndustryService
                 throw new ArgumentException("暫停服務結束時間不可早於開始時間。");
             }
 
-            _logger.Info(profiler.StopLog("params: request={@Request}, result=void"), request);
+            _logger.Info(profiler.StopLog("params: request={@Request}, result={@Industry}"), request, industry);
+            return industry;
         }
         catch (Exception ex)
         {
@@ -176,7 +244,22 @@ public sealed class StopIndustryService
         }
     }
 
-    private static StopIndustryModel MapModel(StopIndustryRecord record)
+    private static StopIndustryModel CreateUnconfiguredModel(IndustryMasterRecord industry)
+    {
+        return new StopIndustryModel
+        {
+            IndustryId = industry.IndustryId,
+            IndustryName = industry.IndustryName,
+            IsConfigured = false,
+            IsEnabled = false,
+            StartTime = null,
+            EndTime = null,
+            CreatedAt = null,
+            UpdatedAt = null
+        };
+    }
+
+    private static StopIndustryModel MapModel(StopIndustryRecord record, IndustryMasterRecord industry)
     {
         var profiler = new Profiler("ssoproxymgr.Services.StopIndustryService.MapModel");
         _logger.Trace(profiler.StartLog("params: record={@Record}"), record);
@@ -185,8 +268,9 @@ public sealed class StopIndustryService
         {
             var result = new StopIndustryModel
             {
-                IndustryId = record.IndustryId,
-                IndustryName = record.IndustryName,
+                IndustryId = industry.IndustryId,
+                IndustryName = industry.IndustryName,
+                IsConfigured = true,
                 IsEnabled = record.IsEnabled,
                 StartTime = record.StartTime,
                 EndTime = record.EndTime,
