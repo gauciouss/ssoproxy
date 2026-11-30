@@ -1,0 +1,229 @@
+# `ssoproxy` OWASP Top 10 (2021) 安全檢核報告
+
+> [!CAUTION]
+> **整體結論：目前無法通過 OWASP Top 10（2021）檢核。**
+> `ssoproxy` 作為網路邊界防禦與單一登入閘道，目前存在多項 **Critical / High** 風險，包含可被偽造的來源 IP 白名單繞過驗證、管理 API 缺乏身分驗證、明文密碼與 JWE 金鑰／DataProtection 主金鑰外洩於程式庫、日誌明文記錄登入密碼與完整 Bearer Token、前端自產可繞過驗證碼、缺乏速率限制，以及 YARP 動態目標位址未驗證導致的 SSRF 風險。
+
+---
+
+## 總覽評分表（OWASP Top 10:2021）
+
+| 類別 | 判定 | 風險等級 | 核心問題摘要 |
+| :--- | :---: | :---: | :--- |
+| **A01:2021** 權限控制失效 (Broken Access Control) | ❌ 未通過 | **Critical** | `X-Forwarded-For` 未驗證即信任並用於繞過驗證與保護管理 API、`BypassIP` 子字串比對、繞過路徑未清除 `X-User-Info`、Open Redirect、缺少 CSRF 防護 |
+| **A02:2021** 加密機制失效 (Cryptographic Failures) | ❌ 未通過 | **Critical** | 寫死預設 JWE 金鑰與明文連線密碼、未加密 DataProtection Master Key 進入版本控制、JWE 缺少 AAD 驗證 Header、Cookie 未強制 `Secure` 與傳輸層未啟用 TLS/HSTS |
+| **A03:2021** 注入攻擊 (Injection) | ⚠️ 部分風險 | **Medium** | SQL 參數化查詢本身良好，但 `SecurityFilterMiddleware` 漏檢 JSON Body、黑名單 Regex 無 Timeout 具 ReDoS 風險、未過濾換行字元具 Log Injection 風險 |
+| **A04:2021** 不安全設計 (Insecure Design) | ❌ 未通過 | **High** | 圖形驗證碼由前端產生並透過隱藏欄位送回後端比對（完全無效）、全站缺乏 Rate Limiting / 帳號鎖定、`LoginService` 回傳固定模擬使用者資料 |
+| **A05:2021** 安全設定缺陷 (Security Misconfiguration) | ❌ 未通過 | **High** | `AllowedHosts: "*"`、缺少安全回應標頭（CSP/HSTS/XFO 等）、容器以 `root` 執行、`Development` 環境設定與 500 錯誤直接回傳 `ex.Message` |
+| **A06:2021** 危險或過舊的元件 (Vulnerable & Outdated Components) | ❌ 未通過 | **Medium-High** | Bootstrap 5.1.0 含已知 XSS CVE（CVE-2024-6484 / CVE-2024-6531）；YARP 2.1.0、NLog 5.3.0、StackExchange.Redis 2.7.33、jQuery 3.6.0 均已過舊 |
+| **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ❌ 未通過 | **Critical** | 硬編碼弱密碼且明文比對、無暴力破解防護、`/api/Mgr/tokens` 回傳未遮罩完整活體 Token、`/api/Auth/logout` 未清除 Cookie |
+| **A08:2021** 軟體與資料完整性失效 (Software & Data Integrity Failures) | ❌ 未通過 | **High** | 外部 CDN CSS 未設 SRI（`integrity`）、Redis 反向代理設定快取缺乏簽章／完整性校驗、JWE Protected Header 未受 GCM AAD 保護 |
+| **A09:2021** 安全記錄與監控失效 (Security Logging & Monitoring Failures) | ❌ 未通過 | **Critical** | `nlog.config` 預設 `Trace` 等級，加上 Middleware 與 Service 記錄明文表單密碼、完整 `Authorization` 標頭、完整 JWE Token 與使用者個資 |
+| **A10:2021** 伺服器端請求偽造 (SSRF) | ❌ 未通過 | **High** | `/api/Mgr/publish` 未驗證 `destination.Address` 的協定、主機與網段，結合 A01 的 IP 繞過風險可將代理指向任意內部服務或中繼資料端點 |
+
+---
+
+## 逐項詳細發現與修復建議
+
+### A01:2021 – Broken Access Control（Critical）
+
+1. **未驗證信任代理即讀取 `X-Forwarded-For` / `X-Real-IP`，導致整站與管理 API 可被繞過**
+   - **位置**：[HttpUtil.cs](file:///Users/davidho/workspace/ssoproxy/gd/Util/HttpUtil.cs#L17-L40)、[f5-ltm.conf](file:///Users/davidho/workspace/ssoproxy/f5-config/f5-ltm.conf#L23-L32)、[GlobalDefenseMiddleware.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Middleware/GlobalDefenseMiddleware.cs#L69-L77)、[BypassIpFilter.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Filters/BypassIpFilter.cs#L25-L33)、[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L15)
+   - **成因**：
+     - `HttpUtil.GetClientIp()` 無條件取 `X-Forwarded-For` 第一個項目（或 `X-Real-IP`），未驗證 TCP 連線來源（`RemoteIpAddress`）是否屬於受信任的反向代理（F5 / Nginx）。
+     - Nginx 使用 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`，會把外部用戶端自帶的標頭保留在最前面，使 `GetClientIp()` 直接採用外部可偽造的值。
+     - `GlobalDefenseMiddleware` 另以 `bypassIP!.IndexOf(clientIP) >= 0` 做**子字串比對**，而非精確 IP 或 CIDR 比對，可能誤放行其他 IP。
+     - `MgrController`（組態發佈、線上 Token 查詢與強制踢除）**完全僅依賴 `BypassIpFilter`**，缺乏獨立的身分驗證（例如 mTLS、Signed Service Token 或專屬 API Key）。
+   - **修復建議**：
+     - 改用 ASP.NET Core 內建 `UseForwardedHeaders()` 並嚴格設定 `KnownProxies` / `KnownNetworks`（僅限 F5/Nginx IP），Nginx 端若位於最外層應直接傳遞 `$remote_addr` 或清空外來不可信標頭。
+     - 將 `GlobalDefenseMiddleware` 的 `IndexOf` 改為精確 `IPAddress` / CIDR 比對，並移除或嚴格限制對一般業務路徑的 IP 繞過。
+     - `MgrController` 應加入強身分驗證（如獨立的服務間 JWT / HMAC 簽章或 mTLS），不應單靠來源 IP 防護。
+
+2. **繞過路徑與白名單未剝離外部傳入的 `X-User-Info` 標頭**
+   - **位置**：[GlobalDefenseMiddleware.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Middleware/GlobalDefenseMiddleware.cs#L61-L77)
+   - **成因**：`GlobalDefenseMiddleware` 只在驗證成功分支（第 120 行）覆寫 `X-User-Info`，但在 `IsBypassable` 或 `BypassIP` 直接放行時，未先執行 `context.Request.Headers.Remove("X-User-Info")`。若後端服務無條件信任 `X-User-Info`，外部請求在免驗證路徑上可偽造使用者身分標頭。
+   - **修復建議**：在 `GlobalDefenseMiddleware.InvokeAsync` 入口處第一時間無條件移除用戶端帶入的 `X-User-Info`（以及任何內部信任標頭）。
+
+3. **路徑白名單檢查缺少路徑正規化與 Regex 寫法缺陷**
+   - **位置**：[PathValidatorService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/PathValidatorService.cs#L30-L54)、[appsettings.json](file:///Users/davidho/workspace/ssoproxy/ssoproxy/appsettings.json#L19-L23)
+   - **成因**：
+     - `StaticAssetPrefixes`（`/css/`、`/js/`、`/lib/`）僅以 `StartsWith` 檢查原始 `requestPath`，未先正規化 `..` 或編碼路徑段，可能因前後端路徑解析差異造成驗證繞過。
+     - 副檔名規則 `\.(fx|css|js|png|jpg|jpeg|gif|ico)$` 會放行任何以靜態副檔名結尾的路徑，若後端有寬鬆路由或 path parameter 行為，可能導致授權繞過。
+     - `^/*/health$` 與 `^/*/public/.*$` 在正則中 `/*` 代表「零或多個 `/`」，並非萬用路徑段，與註解意圖不符。
+   - **修復建議**：先拒絕含 `..` / `%2e` / `%2f` 等異常路徑段的請求，將白名單改為精確路由前綴或嚴格路徑模式，避免以全域副檔名規則放行所有後端路由。
+
+4. **Open Redirect（開放重導向）**
+   - **位置**：[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L99-L118)
+   - **成因**：`NormalizeReturnUrl()` 僅排除 `http://` 與 `https://`，但允許以 `//` 或 `/\` 開頭的 protocol-relative URL，登入或登出後可能將使用者導向外部惡意網域。
+   - **修復建議**：直接使用 ASP.NET Core 內建 `Url.IsLocalUrl(returnUrl)` 進行驗證，不符時一律退回 `"/"`。
+
+5. **登入／登出表單缺少 Anti-CSRF 防護**
+   - **位置**：[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L46-L47)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L146-L147)、[SsoLogin.cshtml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L21)
+   - **成因**：POST 表單與對應 Action 未加上 `@Html.AntiForgeryToken()` 與 `[ValidateAntiForgeryToken]`，易受 Login / Logout CSRF 影響。
+   - **修復建議**：於 MVC POST Action 加上 `[ValidateAntiForgeryToken]` 並於表單加入 Anti-Forgery Token；針對 Cookie 驗證的 API 端點驗證 `Origin` / `Referer` 或要求自訂標頭。
+
+---
+
+### A02:2021 – Cryptographic Failures（Critical）
+
+1. **金鑰與資料庫／Redis 密碼寫死於程式碼與設定檔**
+   - **位置**：[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L25)、[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L16)、[appsettings.json](file:///Users/davidho/workspace/ssoproxy/ssoproxy/appsettings.json#L11-L17)
+   - **成因**：`Jwe:Secret` 有硬編碼預設值 `"sso-development-jwe-secret-32-bytes"`，且 `appsettings.json` 含明文 Redis 與 MSSQL 密碼。
+   - **修復建議**：移除所有硬編碼金鑰與密碼；啟動時若未由環境變數／Secret Manager（如 Vault / K8s Secret / Key Vault）提供足夠強度（≥ 256-bit 隨機位元組）的 `Jwe:Secret`，應直接失敗中止啟動（Fail-Fast）。
+
+2. **未加密的 ASP.NET Core Data Protection 主金鑰進入版本控制**
+   - **位置**：[key-94f50bb0-168f-4129-9513-433702295d20.xml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/keys/key-94f50bb0-168f-4129-9513-433702295d20.xml#L10-L13)
+   - **成因**：`ssoproxy/keys/` 內包含明文 `<masterKey>` 且已提交至專案目錄。
+   - **修復建議**：將 `ssoproxy/keys/` 加入 `.gitignore`、輪替並吊銷該金鑰，並改以持久化加密金鑰存放區（如搭配 X.509 憑證或 KMS 加密後存於 Redis／受保護磁碟）。
+
+3. **JWE AES-GCM 缺少 AAD（Header 未受完整性保護）與簡陋金鑰衍生**
+   - **位置**：[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L348-L355)、[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L531-L538)
+   - **成因**：依據 RFC 7516，JWE 使用 AES-GCM 時必須將 Base64URL 編碼後的 Protected Header ASCII 位元組作為 `associatedData`（AAD）傳入加解密，否則 Header 可遭竄改而不影響解密；此外建議改用成熟標準套件（如 `Microsoft.IdentityModel.JsonWebTokens`）並支援 `kid` 金鑰輪替。
+   - **修復建議**：改用 `Microsoft.IdentityModel.JsonWebTokens` 產生與驗證標準 JWE，或在 `AesGcm.Encrypt`/`Decrypt` 補上 `Encoding.ASCII.GetBytes(encodedHeader)` 作為 AAD。
+
+4. **傳輸層保護不足與 Cookie `Secure` 旗標未強制**
+   - **位置**：[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L80-L89)、[Program.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Program.cs#L93-L113)、[appsettings.json](file:///Users/davidho/workspace/ssoproxy/ssoproxy/appsettings.json#L16-L17)
+   - **成因**：
+     - 未啟用 `UseForwardedHeaders()`、`UseHsts()` 與 HTTPS 強制重導向，導致 `Request.IsHttps` 在反向代理後恆為 `false`，`sso_token` Cookie 缺少 `Secure` 屬性。
+     - `TempData["Token"] = result.Token` 將活體 Token 額外寫入 TempData Cookie（且前端並未使用）。
+     - MSSQL 連線使用 `TrustServerCertificate=True`，Redis 連線未啟用 TLS。
+   - **修復建議**：刪除 `TempData["Token"]`、在正式環境強制 `Secure = true`（並透過 F5/Nginx 正確傳遞 `X-Forwarded-Proto: https` 搭配 `UseForwardedHeaders`）、啟用 HSTS，並為 SQL Server 與 Redis 啟用受信任憑證的 TLS 加密。
+
+---
+
+### A03:2021 – Injection（Medium）
+
+1. **SQL 參數化基礎良好，但輸入過濾器存在盲區與 ReDoS 風險**
+   - **位置**：[SecurityFilterMiddleware.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Middleware/SecurityFilterMiddleware.cs#L76-L99)、[SqlInjectionGuard.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Repository/SqlInjectionGuard.cs#L11-L16)
+   - **成因**：
+     - [ReverseProxyConfigDao.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Repository/Proxy/ReverseProxyConfigDao.cs) 與 [DaoTemplate.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Repository/DaoTemplate.cs) 均已使用參數化查詢（`DbParameter`），這是正確的 SQL Injection 根治方式。
+     - 但 `SecurityFilterMiddleware` 僅檢查 `HasFormContentType`，完全未檢視 `application/json` Body；且 `SqlInjectionGuard` 使用含 `.*` 的黑名單 Regex（且未設 `TimeSpan` timeout），除具 ReDoS 風險外，也容易對正常長標頭／正常英文內容造成誤殺。
+     - [PathValidatorService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/PathValidatorService.cs#L31) 編譯組態 Regex 亦未設 timeout。
+   - **修復建議**：以強型別輸入白名單驗證與全參數化查詢為主力，所有 `Regex` 務必設定明確 `matchTimeout`（例如 `TimeSpan.FromMilliseconds(100)`），避免以 `.*` 黑名單 Regex 充當全域 WAF。
+
+2. **日誌注入（Log Injection / CRLF Forging）**
+   - **位置**：[GlobalDefenseMiddleware.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Middleware/GlobalDefenseMiddleware.cs#L95)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L50)
+   - **成因**：未清理的 `returnUrl`、`username` 等輸入直接輸出至純文字日誌（`plainFile` / `console`），含換行字元時可偽造日誌紀錄。
+   - **修復建議**：僅保留結構化 JSON 日誌，並對寫入純文字日誌的使用者輸入移除 `\r`、`\n` 等控制字元。
+
+---
+
+### A04:2021 – Insecure Design（High）
+
+1. **前端產生並於隱藏欄位回傳的圖形驗證碼完全失效**
+   - **位置**：[SsoLogin.cshtml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L56-L116)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L47-L57)
+   - **成因**：驗證碼由前端 `Math.random()` 產生並放入 `<input type="hidden" name="captchaValue">`，後端僅比對兩個同樣來自請求的表單欄位 `captchaInput` 與 `captchaValue`，自動化腳本可輕易繞過（且 `/api/Auth/token` 完全無驗證碼）。
+   - **修復建議**：改由後端以 `RandomNumberGenerator` 產生一次性 CAPTCHA（存於 Redis 並設定短 TTL，驗證一次即刪），或整合標準伺服器端驗證機制。
+
+2. **缺乏速率限制（Rate Limiting）與登入失敗鎖定**
+   - **位置**：[Program.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Program.cs)、[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs)、[AuthController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/AuthController.cs)
+   - **成因**：未設定 ASP.NET Core `AddRateLimiter` / `UseRateLimiter`，亦無登入失敗次數累計與帳號暫時鎖定。
+   - **修復建議**：針對 `/Login/SubmitSsoLogin`、`/api/Auth/token` 及整體代理入口套用滑動視窗／Token Bucket 速率限制（基於真實用戶端 IP 與帳號），並於 Redis 實作登入失敗退避／鎖定策略。
+
+3. **硬編碼模擬使用者身分資訊與管理端操作設計缺陷**
+   - **位置**：[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L58-L70)、[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L102-L132)、[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L200-L215)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L155)
+   - **成因**：
+     - 無論哪個帳號登入，皆注入同一組硬編碼 `ID = "Y789000130"` 帳號資料至 `X-User-Info`。
+     - `MgrController.Publish` 寫入多個資料表未使用資料庫 Transaction，中途失敗將導致路由組態殘缺。
+     - `GetOnlineIdnosAsync` 先全量載入所有線上帳號並對每張 Token 逐筆查 Redis（N+1）再做記憶體分頁，高並發下容易引發效能退化或 DoS。
+     - `HomeController.Logout` 為 `void` 且呼叫 `.GetAwaiter().GetResult()`，存在執行緒池阻塞風險。
+   - **修復建議**：改為查詢實際身分來源並與登入帳號綁定；`Publish` 改以單一 Transaction 執行；將 `Logout` 改為 `async Task<IActionResult>`；將分頁下推至 Redis `ZREVRANGE` 區間查詢。
+
+---
+
+### A05:2021 – Security Misconfiguration（High）
+
+1. **缺乏基本 HTTP 安全回應標頭與 `AllowedHosts: "*"`**
+   - **位置**：[appsettings.json](file:///Users/davidho/workspace/ssoproxy/ssoproxy/appsettings.json#L9)、[Program.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Program.cs)、[f5-ltm.conf](file:///Users/davidho/workspace/ssoproxy/f5-config/f5-ltm.conf)
+   - **成因**：允許任意 `Host` 標頭，且未設定 `Content-Security-Policy`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`（或 CSP `frame-ancestors`）、`Referrer-Policy`、`Strict-Transport-Security`；Kestrel 亦未關閉 `AddServerHeader`。
+   - **修復建議**：將 `AllowedHosts` 限制為實際網域清單；在 Middleware 或 Nginx/F5 補齊安全標頭；設定 `options.AddServerHeader = false`。
+
+2. **容器以 `root` 執行與開發模式／內部例外訊息外洩**
+   - **位置**：[dockerfile](file:///Users/davidho/workspace/ssoproxy/ssoproxy/dockerfile#L22-L34)、[docker-compose.yml](file:///Users/davidho/workspace/ssoproxy/docker-compose.yml#L33)、[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L150)、[Error.cshtml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Views/Shared/Error.cshtml#L16-L25)
+   - **成因**：Dockerfile 未建立並切換至非 root 使用者；`MgrController.Publish` 在 500 回應中直接回傳 `ex.Message`；`Error.cshtml` 留有開發模式提示文案。
+   - **修復建議**：在 Dockerfile 切換至非特權使用者（例如 `.NET` 內建 `USER $APP_UID`）；正式環境使用 `ASPNETCORE_ENVIRONMENT=Production`；錯誤回應僅回傳通用訊息與 `TraceId`。
+
+---
+
+### A06:2021 – Vulnerable and Outdated Components（Medium-High）
+
+- **位置**：[ssoproxy.csproj](file:///Users/davidho/workspace/ssoproxy/ssoproxy/ssoproxy.csproj#L12-L17)、[bootstrap.min.js](file:///Users/davidho/workspace/ssoproxy/ssoproxy/wwwroot/lib/bootstrap/dist/js/bootstrap.min.js)、[jquery.min.js](file:///Users/davidho/workspace/ssoproxy/ssoproxy/wwwroot/lib/jquery/dist/jquery.min.js)
+- **發現**：
+  - **Bootstrap `5.1.0`**：受已知 XSS 漏洞影響（**CVE-2024-6484**、**CVE-2024-6531**），需升級至 `5.3.3+`。
+  - **jQuery `3.6.0`**：版本較舊，建議升級至 `3.7.1+`（或移除不必要的 jQuery 依賴）。
+  - **NuGet 套件過舊**：`Yarp.ReverseProxy 2.1.0`、`StackExchange.Redis 2.7.33`、`NLog.Web.AspNetCore 5.3.0` / `NLog.Extensions.Logging 5.3.0` 均落後最新穩定版（且與同專案的 `ssoproxymgr` NLog 6.3.0 不一致）。
+- **修復建議**：升級所有前後端套件至最新安全版本，並在 CI 中加入 `dotnet list package --vulnerable --include-transitive` 自動掃描。
+
+---
+
+### A07:2021 – Identification and Authentication Failures（Critical）
+
+1. **硬編碼弱帳密與明文密碼比對**
+   - **位置**：[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L29-L46)
+   - **成因**：硬編碼帳號密碼（`Y789000130`/`0000`、`admin`/`admin123`），且以一般 `string.Equals` 比對明文密碼，缺乏雜湊與常數時間比對。
+   - **修復建議**：移除所有硬編碼帳號，對接正式 IdP／AD／密碼雜湊儲存（Argon2id 或 PBKDF2），並以 `CryptographicOperations.FixedTimeEquals` 進行比對。
+
+2. **管理端 API 暴露所有線上使用者的完整活體 Token**
+   - **位置**：[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L420-L427)、[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L158-L175)
+   - **成因**：`/api/Mgr/tokens` 回傳每個線上帳號的**完整原始 `Token`**（而不僅是 `MaskedToken` 或內部 Session ID）。一旦管理介面或 IP 白名單遭突破，攻擊者可直接竊取所有線上使用者的有效憑證進行會話劫持。
+   - **修復建議**：每筆 Token 在 Redis 改以不可逆雜湊（如 SHA-256 Token ID / `jti`）作為索引與撤銷識別碼，管理查詢 API 僅回傳 `jti` 與 `MaskedToken`，絕不回傳可用於冒充登入的原始 Bearer Token。
+
+3. **API 登出未清除瀏覽器 Cookie 與 Cookie Scope 過寬**
+   - **位置**：[AuthController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/AuthController.cs#L82-L116)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L88)、[docker-compose.yml](file:///Users/davidho/workspace/ssoproxy/docker-compose.yml#L36)
+   - **成因**：`POST /api/Auth/logout` 移除 Redis 後未呼叫 `Response.Cookies.Delete("sso_token", ...)`；且 `SsoCookieDomain` 設為 `.gd.com`，若同根網域下任一子網域受損即可存取該 Cookie。
+   - **修復建議**：於 `AuthController.Logout` 同步刪除 `sso_token` Cookie，並依最小權限原則縮小 Cookie 網域範圍（或改用 `__Host-` 前綴 Cookie 若無跨子網域需求）。
+
+---
+
+### A08:2021 – Software and Data Integrity Failures（High）
+
+1. **外部 CDN 資源缺少 SRI（Subresource Integrity）**
+   - **位置**：[SsoLogin.cshtml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L69)
+   - **成因**：直接從 `cdn.jsdelivr.net` 載入 `bootstrap-icons.min.css` 而未加 `integrity` 與 `crossorigin="anonymous"`（甚至應直接本地託管以符合金融內網隔離與供應鏈安全）。
+   - **修復建議**：將 `bootstrap-icons` 改為本地靜態資源託管，或補上正確的 `integrity="sha384-..."` 與 `crossorigin="anonymous"`。
+
+2. **Redis 反向代理設定快取缺乏完整性驗證**
+   - **位置**：[ReverseProxyConfigService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Proxy/ReverseProxyConfigService.cs#L135-L150)
+   - **成因**：當資料庫暫時不可用時，直接從 Redis 反序列化並套用 YARP 路由與目標位址，未驗證資料簽章（HMAC），也未檢查目標 URL 白名單；若 Redis 遭竄改，所有通過驗證並附帶 `X-User-Info` 的流量可被導向外部伺服器。
+   - **修復建議**：對存入 Redis 的組態快照加上 HMAC-SHA256 簽章並在讀取時驗證，同時在 `ApplySnapshot` 套用前驗證所有目標位址白名單。
+
+3. **建置供應鏈鎖定不足**
+   - **位置**：[ssoproxy.csproj](file:///Users/davidho/workspace/ssoproxy/ssoproxy/ssoproxy.csproj)、[dockerfile](file:///Users/davidho/workspace/ssoproxy/ssoproxy/dockerfile#L1-L29)
+   - **修復建議**：啟用 NuGet Lock File（`RestorePackagesWithLockFile` + `--locked-mode`）並固定 Docker 基礎映像檔 digest。
+
+---
+
+### A09:2021 – Security Logging and Monitoring Failures（Critical）
+
+1. **日誌大量明文外洩登入密碼、完整 Bearer Token 與使用者個資**
+   - **位置**：
+     - [nlog.config](file:///Users/davidho/workspace/ssoproxy/ssoproxy/nlog.config#L2-L24)（`minlevel="Trace"` 與 `internalLogLevel="Trace"` 全開）
+     - [SecurityFilterMiddleware.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Middleware/SecurityFilterMiddleware.cs#L57-L86)（於 `Trace` 等級記錄所有 Header、Cookie 與 **Form 欄位明文值——包含登入密碼 `password`**！）
+     - [GlobalDefenseMiddleware.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Middleware/GlobalDefenseMiddleware.cs#L88)（記錄完整 `authHeader`）
+     - [LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L82)、[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L49-L80)、[AuthController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/AuthController.cs#L95-L171)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L153)（於 `Info` / `Debug` 等級記錄完整 JWE `Token` 與完整 `userInfo` JSON）
+   - **影響**：任何可存取容器 stdout、`/app/logs` 或 ELK 的人員／系統均可直接取得使用者明文密碼與即時有效會話 Token，直接違反專案 `GEMINI.md` 安全原則與 OWASP A09。
+   - **修復建議**：
+     - 立即移除所有記錄 `password`、`authHeader`、`Token`、`Cookie` 值與敏感 `userInfo` 的日誌語句，僅記錄 `TraceId`、脫敏後的 Token ID（`jti`）與必要操作事件。
+     - 將正式環境 `nlog.config` 預設層級調為 `Info`（`internalLogLevel="Warn"`），並加上 `archiveAboveSize` 與 `maxArchiveFiles` 防止磁碟耗盡。
+     - 修正 [MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L77) 與 [L141](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L141) 錯誤的 `{}` 佔位符，並補齊管理操作者的身分稽核紀錄。
+
+---
+
+### A10:2021 – Server-Side Request Forgery (SSRF)（High）
+
+1. **YARP 動態目標位址缺乏 URL／主機／網段白名單校驗**
+   - **位置**：[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L112-L132)、[ReverseProxySqlConfigLoader.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Repository/Proxy/ReverseProxySqlConfigLoader.cs#L44-L47)
+   - **成因**：`/api/Mgr/publish` 接受任意 `destination.Address` 並寫入資料庫與即時套用至 YARP，未檢核協定（`http`/`https`）、未阻擋 link-local / 雲端 metadata（`169.254.169.254`）或未授權內部節點（如 Redis、MSSQL、內部管理介面）。結合 A01 的 `BypassIpFilter` IP 偽造問題，外部攻擊者可直接將 `ssoproxy` 變成內網 SSRF 跳板。
+   - **修復建議**：
+     - 在 `MgrController.Publish` 與 `ReverseProxySqlConfigLoader.BuildConfig` 同時強制驗證 `Uri.TryCreate`：僅允許設定檔明確白名單內的協定、主機名稱與連接埠，並封鎖 loopback、link-local 與非目標後端網段。
+     - 同步修復 A01 的管理端強驗證與來源 IP 信任鏈。
+
+---
+
+## 建議優先修復順序（Remediation Roadmap）
+
+| 優先級 | 修復項目 | 對應 OWASP |
+| :---: | :--- | :--- |
+| **P0（立即阻斷）** | 1. 修正 `HttpUtil.GetClientIp` 改用 `UseForwardedHeaders`（設定 `KnownProxies`）與精確 IP/CIDR 比對，並為 `MgrController` 加上強認證<br>2. 清除所有日誌中的明文密碼、Token、Cookie 與 `userInfo`，調整 `nlog.config` 層級<br>3. 在 `GlobalDefenseMiddleware` 入口無條件移除外部傳入的 `X-User-Info`<br>4. 移除寫死 JWE 金鑰、明文密碼與版本庫內的 DataProtection XML 金鑰，並進行金鑰輪替 | A01, A02, A07, A09 |
+| **P1（上線前必改）** | 1. 改寫為伺服器端一次性 CAPTCHA，並在登入／Token API 導入 Rate Limiting 與帳號鎖定<br>2. `/api/Mgr/tokens` 改以 `jti` 取代回傳原始活體 Token；`/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. 修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單 Anti-CSRF（`[ValidateAntiForgeryToken]`）<br>4. 補齊 JWE AAD（或改用標準 `JsonWebTokenHandler`）、Cookie `Secure` 旗標、HSTS 與 HTTP 安全標頭 | A01, A02, A04, A05, A07, A10 |
+| **P2（強化與合規）** | 1. 升級 Bootstrap（修補 XSS CVE）、jQuery、YARP、NLog、StackExchange.Redis，移除未加 SRI 的外部 CDN<br>2. Redis 反向代理快取加入 HMAC 完整性驗證、`AllowedHosts` 白名單化、Dockerfile 改用非 root 使用者<br>3. 為所有 Regex 加入 Timeout、將 `SecurityFilterMiddleware` 補齊對 JSON 的合理防禦或調整策略、修正 `Logout` sync-over-async | A03, A05, A06, A08 |
