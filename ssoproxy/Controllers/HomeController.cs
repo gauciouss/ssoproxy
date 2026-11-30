@@ -14,12 +14,18 @@ public class HomeController : Controller
     private readonly ILoginService _loginService;
     private readonly IConfiguration _configuration;
     private readonly ITokenService _tokenService;
+    private readonly IWebHostEnvironment _environment;
 
-    public HomeController(ILoginService loginService, IConfiguration configuration, ITokenService tokenService)
+    public HomeController(
+        ILoginService loginService,
+        IConfiguration configuration,
+        ITokenService tokenService,
+        IWebHostEnvironment environment)
     {
         _loginService = loginService;
         _configuration = configuration;
         _tokenService = tokenService;
+        _environment = environment;
     }
 
     public IActionResult Index()
@@ -77,18 +83,17 @@ public class HomeController : Controller
 
         if (result.Success)
         {
-            TempData["Token"] = result.Token;
             Response.Cookies.Append("sso_token", result.Token!, new CookieOptions
             {
                 HttpOnly = true,
-                Secure = Request.IsHttps,
+                Secure = ShouldUseSecureCookie(),
                 SameSite = SameSiteMode.Lax,
                 Expires = DateTimeOffset.UtcNow.AddMinutes(result.ExpiresInMinutes),
                 Path = "/",
                 Domain = GetCookieDomain()
             });
             var targetUrl = NormalizeReturnUrl(returnUrl);
-            _logger.Info(profiler.StopLog("[SSO_LOGIN_SUCCESS] User {Username} logged in successfully; token created, target URL: {TargetUrl}"), username, targetUrl);
+            _logger.Info(profiler.StopLog("[SSO_LOGIN_SUCCESS] User {Username} logged in successfully; target URL: {TargetUrl}"), username, targetUrl);
             return Redirect(targetUrl);
         }
         _logger.Warn(profiler.StopLog("[SSO_LOGIN_FAILURE] User {Username} login failed: {ErrorMessage}"), username, result.ErrorMessage);
@@ -133,6 +138,17 @@ public class HomeController : Controller
             : null;
     }
 
+    private bool ShouldUseSecureCookie()
+    {
+        var configured = _configuration.GetValue<bool?>("Security:RequireSecureCookie");
+        if (configured.HasValue)
+        {
+            return configured.Value;
+        }
+
+        return Request.IsHttps || !_environment.IsDevelopment();
+    }
+
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {
@@ -146,18 +162,17 @@ public class HomeController : Controller
     [HttpPost("Logout")]
     public void Logout(string? returnUrl)
     {
-
         var ssoToken = Request.Cookies["sso_token"];
-        if (!string.IsNullOrEmpty(ssoToken))
+        if (!Util.IsEmpty(ssoToken))
         {
-            _logger.Info("[SSO_LOGOUT] Logging out user with token: {Token}", ssoToken);
+            _logger.Info("[SSO_LOGOUT] Logging out user.");
             // 1. 從 Redis 中移除 Token
-            _tokenService.RemoveTokenAsync(ssoToken).GetAwaiter().GetResult();
+            _tokenService.RemoveTokenAsync(ssoToken!).GetAwaiter().GetResult();
             // 2. 從 Cookie 中刪除 Token
             Response.Cookies.Delete("sso_token", new CookieOptions
             {
                 HttpOnly = true,
-                Secure = Request.IsHttps,
+                Secure = ShouldUseSecureCookie(),
                 SameSite = SameSiteMode.Lax,
                 Path = "/",
                 Domain = GetCookieDomain()

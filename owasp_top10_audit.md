@@ -11,7 +11,7 @@
 | 類別 | 判定 | 風險等級 | 核心問題摘要 |
 | :--- | :---: | :---: | :--- |
 | **A01:2021** 權限控制失效 (Broken Access Control) | ❌ 未通過 | **Critical** | `X-Forwarded-For` 未驗證即信任並用於繞過驗證與保護管理 API、`BypassIP` 子字串比對、繞過路徑未清除 `X-User-Info`、Open Redirect、缺少 CSRF 防護 |
-| **A02:2021** 加密機制失效 (Cryptographic Failures) | ❌ 未通過 | **Critical** | 寫死預設 JWE 金鑰與明文連線密碼、未加密 DataProtection Master Key 進入版本控制、JWE 缺少 AAD 驗證 Header、Cookie 未強制 `Secure` 與傳輸層未啟用 TLS/HSTS |
+| **A02:2021** 加密機制失效 (Cryptographic Failures) | ⚠️ 程式層已修復 | **Low（部署層待補 TLS）** | 程式碼與設定檔硬編碼機密、明文 DataProtection XML、JWE GCM AAD／HKDF／`kid`、Cookie `Secure` 與 `ForwardedHeaders`/HSTS 皆已修復並通過驗證；尚餘正式部署層 TLS（MSSQL `TrustServerCertificate=False`、Redis `ssl=true`、F5/Nginx HTTPS 與 DataProtection X.509 憑證） |
 | **A03:2021** 注入攻擊 (Injection) | ⚠️ 部分風險 | **Medium** | SQL 參數化查詢本身良好，但 `SecurityFilterMiddleware` 漏檢 JSON Body、黑名單 Regex 無 Timeout 具 ReDoS 風險、未過濾換行字元具 Log Injection 風險 |
 | **A04:2021** 不安全設計 (Insecure Design) | ❌ 未通過 | **High** | 圖形驗證碼由前端產生並透過隱藏欄位送回後端比對（完全無效）、全站缺乏 Rate Limiting / 帳號鎖定、`LoginService` 回傳固定模擬使用者資料 |
 | **A05:2021** 安全設定缺陷 (Security Misconfiguration) | ❌ 未通過 | **High** | `AllowedHosts: "*"`、缺少安全回應標頭（CSP/HSTS/XFO 等）、容器以 `root` 執行、`Development` 環境設定與 500 錯誤直接回傳 `ex.Message` |
@@ -64,30 +64,39 @@
 
 ---
 
-### A02:2021 – Cryptographic Failures（Critical）
+### A02:2021 – Cryptographic Failures（⚠️ 程式層已修復，尚餘部署層 TLS 設定｜2026-11-30 重驗）
 
-1. **金鑰與資料庫／Redis 密碼寫死於程式碼與設定檔**
-   - **位置**：[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L25)、[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L16)、[appsettings.json](file:///Users/davidho/workspace/ssoproxy/ssoproxy/appsettings.json#L11-L17)
-   - **成因**：`Jwe:Secret` 有硬編碼預設值 `"sso-development-jwe-secret-32-bytes"`，且 `appsettings.json` 含明文 Redis 與 MSSQL 密碼。
-   - **修復建議**：移除所有硬編碼金鑰與密碼；啟動時若未由環境變數／Secret Manager（如 Vault / K8s Secret / Key Vault）提供足夠強度（≥ 256-bit 隨機位元組）的 `Jwe:Secret`，應直接失敗中止啟動（Fail-Fast）。
+> [!NOTE]
+> **2026-11-30 修復與驗證摘要**：程式碼層 4 項缺失皆已修復，且 `dotnet test`（36/36 通過，含 5 項 A02 專屬密碼學測試）、`ssoproxy` / `ssoproxymgr` 建置、靜態掃描與 `git ls-files ssoproxy/keys .env` 均驗證通過；僅保留正式環境部署層 TLS／憑證收斂項。
 
-2. **未加密的 ASP.NET Core Data Protection 主金鑰進入版本控制**
-   - **位置**：[key-94f50bb0-168f-4129-9513-433702295d20.xml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/keys/key-94f50bb0-168f-4129-9513-433702295d20.xml#L10-L13)
-   - **成因**：`ssoproxy/keys/` 內包含明文 `<masterKey>` 且已提交至專案目錄。
-   - **修復建議**：將 `ssoproxy/keys/` 加入 `.gitignore`、輪替並吊銷該金鑰，並改以持久化加密金鑰存放區（如搭配 X.509 憑證或 KMS 加密後存於 Redis／受保護磁碟）。
+1. **✅ 已修復 — 金鑰與資料庫／Redis 密碼寫死於程式碼與設定檔**
+   - **位置**：[TokenService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L18-L46)、[LoginService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L13-L29)、[ssoproxy/appsettings.json](file:///e:/workstation/ssoproxy/ssoproxy/appsettings.json#L10-L31)、[ssoproxymgr/appsettings.json](file:///e:/workstation/ssoproxy/ssoproxymgr/appsettings.json#L3-L5)、[docker-compose.yml](file:///e:/workstation/ssoproxy/docker-compose.yml#L37-L38)、[.env.example](file:///e:/workstation/ssoproxy/.env.example)
+   - **修復結果**：
+     - 已移除 `TokenService`、`LoginService`、`ssoproxy/appsettings.json` 與 `ssoproxymgr/appsettings.json` 中所有硬編碼 `Jwe:Secret` 與明文 DB／Redis 密碼。
+     - `TokenService` 強制檢查 `Jwe:Secret` 須 ≥ 32 bytes（256-bit，支援 `base64:` 與 UTF-8），並於 [Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L131) 啟動時執行 Fail-Fast 檢核。
+     - `ssoproxymgr` 改由 `.env`／環境變數注入 DB 連線資訊；`.env` 已自 Git 索引移除追蹤。
 
-3. **JWE AES-GCM 缺少 AAD（Header 未受完整性保護）與簡陋金鑰衍生**
-   - **位置**：[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L348-L355)、[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L531-L538)
-   - **成因**：依據 RFC 7516，JWE 使用 AES-GCM 時必須將 Base64URL 編碼後的 Protected Header ASCII 位元組作為 `associatedData`（AAD）傳入加解密，否則 Header 可遭竄改而不影響解密；此外建議改用成熟標準套件（如 `Microsoft.IdentityModel.JsonWebTokens`）並支援 `kid` 金鑰輪替。
-   - **修復建議**：改用 `Microsoft.IdentityModel.JsonWebTokens` 產生與驗證標準 JWE，或在 `AesGcm.Encrypt`/`Decrypt` 補上 `Encoding.ASCII.GetBytes(encodedHeader)` 作為 AAD。
+2. **✅ 已修復 — 未加密的 ASP.NET Core Data Protection 主金鑰進入版本控制**
+   - **位置**：[.gitignore](file:///e:/workstation/ssoproxy/.gitignore#L4-L8)、[Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L50-L69)
+   - **修復結果**：
+     - 已刪除 `ssoproxy/keys/key-94f50bb0-168f-4129-9513-433702295d20.xml` 並完成 Git 取消追蹤（`git ls-files ssoproxy/keys .env` 驗證為空）。
+     - 已將 `ssoproxy/keys/`、`**/keys/*.xml`、`.env` 加入 `.gitignore`。
+     - [Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L50-L69) 已顯式配置 `AddDataProtection().SetApplicationName("ssoproxy").PersistKeysToFileSystem(...)`，並支援透過 `DataProtection:CertificatePath` / `CertificatePassword` 以 X.509 憑證加密靜態金鑰（正式環境部署時掛載憑證即可啟用）。
 
-4. **傳輸層保護不足與 Cookie `Secure` 旗標未強制**
-   - **位置**：[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L80-L89)、[Program.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Program.cs#L93-L113)、[appsettings.json](file:///Users/davidho/workspace/ssoproxy/ssoproxy/appsettings.json#L16-L17)
-   - **成因**：
-     - 未啟用 `UseForwardedHeaders()`、`UseHsts()` 與 HTTPS 強制重導向，導致 `Request.IsHttps` 在反向代理後恆為 `false`，`sso_token` Cookie 缺少 `Secure` 屬性。
-     - `TempData["Token"] = result.Token` 將活體 Token 額外寫入 TempData Cookie（且前端並未使用）。
-     - MSSQL 連線使用 `TrustServerCertificate=True`，Redis 連線未啟用 TLS。
-   - **修復建議**：刪除 `TempData["Token"]`、在正式環境強制 `Secure = true`（並透過 F5/Nginx 正確傳遞 `X-Forwarded-Proto: https` 搭配 `UseForwardedHeaders`）、啟用 HSTS，並為 SQL Server 與 Redis 啟用受信任憑證的 TLS 加密。
+3. **✅ 已修復 — JWE AES-GCM 缺少 AAD（Header 未受完整性保護）與簡陋金鑰衍生**
+   - **位置**：[TokenService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L342-L378)、[TokenService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L537-L645)、[TokenServiceTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/TokenServiceTests.cs#L30-L92)
+   - **修復結果**：
+     - 依 RFC 7516 將 `Encoding.ASCII.GetBytes(encodedHeader)` 作為 `associatedData`（AAD）傳入 `AesGcm.Encrypt` / `AesGcm.Decrypt`，並經單元測試驗證竄改 Protected Header 會即刻驗證失敗。
+     - 改採 `HKDF.DeriveKey`（SHA-256）衍生 256-bit AES-GCM 金鑰、支援 `Jwe:KeyId`（`kid`）校驗，並於 `finally` 呼叫 `CryptographicOperations.ZeroMemory` 清除記憶體中的敏感位元組。
+
+4. **⚠️ 程式層已修復／部署層待補 — 傳輸層保護不足與 Cookie `Secure` 旗標未強制**
+   - **位置**：[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L84-L185)、[Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L71-L156)、[docker-compose.yml](file:///e:/workstation/ssoproxy/docker-compose.yml#L41-L124)
+   - **已修復（程式層）**：
+     - 已移除將活體 Token 寫入 Cookie 的 `TempData["Token"]`。
+     - `HomeController` 登入寫入與登出刪除皆改用 `ShouldUseSecureCookie()`（正式環境預設強制 `Secure = true`）。
+     - [Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L71-L156) 已啟用 `UseForwardedHeaders()`（限 `Security:TrustedProxies`）與正式環境 `UseHsts()` / `UseHttpsRedirection()`。
+   - **待補項目（正式環境部署層）**：
+     - [docker-compose.yml](file:///e:/workstation/ssoproxy/docker-compose.yml#L41)（第 41、82、124 行）目前為本地 PoC 設定，仍使用 `TrustServerCertificate=True` 且 Redis 尚未啟用 `ssl=true`，F5/Nginx（[f5-ltm.conf](file:///e:/workstation/ssoproxy/f5-config/f5-ltm.conf)）亦尚未終止 HTTPS；正式環境需啟用受信任憑證之 MSSQL/Redis TLS、HTTPS 終止與 DataProtection X.509 憑證。
 
 ---
 
@@ -224,6 +233,6 @@
 
 | 優先級 | 修復項目 | 對應 OWASP |
 | :---: | :--- | :--- |
-| **P0（立即阻斷）** | 1. 修正 `HttpUtil.GetClientIp` 改用 `UseForwardedHeaders`（設定 `KnownProxies`）與精確 IP/CIDR 比對，並為 `MgrController` 加上強認證<br>2. 清除所有日誌中的明文密碼、Token、Cookie 與 `userInfo`，調整 `nlog.config` 層級<br>3. 在 `GlobalDefenseMiddleware` 入口無條件移除外部傳入的 `X-User-Info`<br>4. 移除寫死 JWE 金鑰、明文密碼與版本庫內的 DataProtection XML 金鑰，並進行金鑰輪替 | A01, A02, A07, A09 |
-| **P1（上線前必改）** | 1. 改寫為伺服器端一次性 CAPTCHA，並在登入／Token API 導入 Rate Limiting 與帳號鎖定<br>2. `/api/Mgr/tokens` 改以 `jti` 取代回傳原始活體 Token；`/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. 修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單 Anti-CSRF（`[ValidateAntiForgeryToken]`）<br>4. 補齊 JWE AAD（或改用標準 `JsonWebTokenHandler`）、Cookie `Secure` 旗標、HSTS 與 HTTP 安全標頭 | A01, A02, A04, A05, A07, A10 |
+| **P0（立即阻斷）** | 1. 修正 `HttpUtil.GetClientIp` 改用 `UseForwardedHeaders`（設定 `KnownProxies`）與精確 IP/CIDR 比對，並為 `MgrController` 加上強認證<br>2. 清除所有日誌中的明文密碼、Token、Cookie 與 `userInfo`，調整 `nlog.config` 層級<br>3. 在 `GlobalDefenseMiddleware` 入口無條件移除外部傳入的 `X-User-Info`<br>4. ~~移除寫死 JWE 金鑰、明文密碼與版本庫內的 DataProtection XML 金鑰~~ ✅（2026-11-30 已完成程式碼與 Git 退追蹤；仍須完成舊憑證輪替） | A01, A02, A07, A09 |
+| **P1（上線前必改）** | 1. 改寫為伺服器端一次性 CAPTCHA，並在登入／Token API 導入 Rate Limiting 與帳號鎖定<br>2. `/api/Mgr/tokens` 改以 `jti` 取代回傳原始活體 Token；`/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. 修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單 Anti-CSRF（`[ValidateAntiForgeryToken]`）<br>4. ~~補齊 JWE AAD、Cookie `Secure` 旗標、HSTS~~ ✅（A02 程式層已於 2026-11-30 完成；尚餘 HTTP 安全標頭與正式環境 MSSQL/Redis/F5 TLS 憑證） | A01, A02, A04, A05, A07, A10 |
 | **P2（強化與合規）** | 1. 升級 Bootstrap（修補 XSS CVE）、jQuery、YARP、NLog、StackExchange.Redis，移除未加 SRI 的外部 CDN<br>2. Redis 反向代理快取加入 HMAC 完整性驗證、`AllowedHosts` 白名單化、Dockerfile 改用非 root 使用者<br>3. 為所有 Regex 加入 Timeout、將 `SecurityFilterMiddleware` 補齊對 JSON 的合理防禦或調整策略、修正 `Logout` sync-over-async | A03, A05, A06, A08 |

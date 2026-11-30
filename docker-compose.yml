@@ -34,6 +34,8 @@ services:
       ASPNETCORE_URLS: http://+:80
       SSOPROXY_CONTAINER_NAME: sso-poc-proxy-1
       SsoCookieDomain: .gd.com
+      Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
+      Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
@@ -73,6 +75,8 @@ services:
       ASPNETCORE_URLS: http://+:80
       SSOPROXY_CONTAINER_NAME: sso-poc-proxy-2
       SsoCookieDomain: .gd.com
+      Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
+      Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;

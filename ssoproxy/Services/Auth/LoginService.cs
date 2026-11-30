@@ -13,18 +13,15 @@ namespace ssoproxy.Services.Auth;
 public class LoginService : ILoginService
 {
     private readonly int _tokenExpiryMinutes = 30;
-    private const string DefaultJweSecret = "sso-development-jwe-secret-32-bytes";
 
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
     private readonly ITokenService _tokenService;
-    private readonly string _jweSecret;
     private readonly string _managerUsername;
     private readonly string _managerPassword;
 
     public LoginService(ITokenService tokenService, IConfiguration configuration)
     {
         _tokenService = tokenService;
-        _jweSecret = configuration["Jwe:Secret"] ?? DefaultJweSecret;
         _tokenExpiryMinutes = configuration.GetValue<int>("Jwe:TokenExpiryMinutes", _tokenExpiryMinutes);
         _managerUsername = configuration["ManagerAuth:Username"] ?? "admin";
         _managerPassword = configuration["ManagerAuth:Password"] ?? "admin123";

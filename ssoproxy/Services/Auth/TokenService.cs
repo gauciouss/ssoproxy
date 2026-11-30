@@ -19,15 +19,19 @@ public class TokenService : ITokenService
     public const string IdnoTokensRedisKeyPrefix = "ssoproxy:tokens:idno:";
     private const int DefaultPageSize = 100;
     private const int MaxPageSize = 200;
+    private const int MinimumSecretBytes = 32;
+    private const string HkdfInfoContext = "ssoproxy-jwe-a256gcm-v1";
 
     private readonly IRedisDatabase _redisDb;
     private readonly int _tokenExpiryMinutes = 30;
-    private readonly string _jweSecret = "sso-development-jwe-secret-32-bytes";
+    private readonly byte[] _jweKey;
+    private readonly string? _jweKeyId;
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public TokenService(IRedisDatabase redisDb, IConfiguration configuration)
     {
-        _redisDb = redisDb;
+        _redisDb = redisDb ?? throw new ArgumentNullException(nameof(redisDb));
+        ArgumentNullException.ThrowIfNull(configuration);
 
         var configuredExpiry = configuration.GetValue<int?>("Jwe:TokenExpiryMinutes")
             ?? configuration.GetValue<int?>("Jwe.TokenExpiryMinutes");
@@ -37,10 +41,10 @@ public class TokenService : ITokenService
         }
 
         var configuredSecret = configuration["Jwe:Secret"] ?? configuration["Jwe.Secret"];
-        if (!Util.IsEmpty(configuredSecret))
-        {
-            _jweSecret = configuredSecret!;
-        }
+        _jweKey = DeriveValidatedJweKey(configuredSecret);
+
+        var configuredKeyId = configuration["Jwe:KeyId"];
+        _jweKeyId = Util.IsEmpty(configuredKeyId) ? null : configuredKeyId!.Trim();
     }
 
     public async Task<string?> ValidateTokenAsync(string? authHeader)
@@ -337,7 +341,10 @@ public class TokenService : ITokenService
 
     public string GenerateJweToken(params string[] idno)
     {
-        var headerJson = JsonSerializer.Serialize(new { alg = "dir", enc = "A256GCM" });
+        var headerJson = Util.IsEmpty(_jweKeyId)
+            ? JsonSerializer.Serialize(new { alg = "dir", enc = "A256GCM" })
+            : JsonSerializer.Serialize(new { alg = "dir", enc = "A256GCM", kid = _jweKeyId });
+
         var payloadJson = JsonSerializer.Serialize(new
         {
             sub = idno[0],
@@ -345,16 +352,23 @@ public class TokenService : ITokenService
             exp = DateTimeOffset.UtcNow.AddMinutes(_tokenExpiryMinutes).ToUnixTimeSeconds()
         });
 
-        var key = SHA256.HashData(Encoding.UTF8.GetBytes(_jweSecret));
+        var encodedHeader = Base64UrlEncode(Encoding.UTF8.GetBytes(headerJson));
+        var aad = Encoding.ASCII.GetBytes(encodedHeader);
         var iv = RandomNumberGenerator.GetBytes(12);
         var plaintext = Encoding.UTF8.GetBytes(payloadJson);
         var ciphertext = new byte[plaintext.Length];
         var tag = new byte[16];
 
-        using var aes = new AesGcm(key, 16);
-        aes.Encrypt(iv, plaintext, ciphertext, tag);
+        try
+        {
+            using var aes = new AesGcm(_jweKey, 16);
+            aes.Encrypt(iv, plaintext, ciphertext, tag, aad);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
 
-        var encodedHeader = Base64UrlEncode(Encoding.UTF8.GetBytes(headerJson));
         var encodedEncryptedKey = string.Empty;
         var encodedIv = Base64UrlEncode(iv);
         var encodedCiphertext = Base64UrlEncode(ciphertext);
@@ -528,16 +542,31 @@ public class TokenService : ITokenService
                 return false;
             }
 
-            var key = SHA256.HashData(Encoding.UTF8.GetBytes(_jweSecret));
+            if (!Util.IsEmpty(_jweKeyId) &&
+                (!headerDoc.RootElement.TryGetProperty("kid", out var kidProperty) ||
+                 !string.Equals(kidProperty.GetString(), _jweKeyId, StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            var aad = Encoding.ASCII.GetBytes(parts[0]);
             var iv = Base64UrlDecodeBytes(parts[2]);
             var ciphertext = Base64UrlDecodeBytes(parts[3]);
             var tag = Base64UrlDecodeBytes(parts[4]);
 
             var plaintext = new byte[ciphertext.Length];
-            using var aes = new AesGcm(key, 16);
-            aes.Decrypt(iv, ciphertext, tag, plaintext);
+            string payloadJson;
+            try
+            {
+                using var aes = new AesGcm(_jweKey, 16);
+                aes.Decrypt(iv, ciphertext, tag, plaintext, aad);
+                payloadJson = Encoding.UTF8.GetString(plaintext);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
 
-            var payloadJson = Encoding.UTF8.GetString(plaintext);
             using var payloadDoc = JsonDocument.Parse(payloadJson);
             if (!payloadDoc.RootElement.TryGetProperty("sub", out var subProperty))
             {
@@ -569,6 +598,50 @@ public class TokenService : ITokenService
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    private static byte[] DeriveValidatedJweKey(string? configuredSecret)
+    {
+        if (Util.IsEmpty(configuredSecret))
+        {
+            throw new InvalidOperationException(
+                "Missing required configuration 'Jwe:Secret'. Please supply a secret of at least 32 bytes (256 bits) via environment variable or secret manager.");
+        }
+
+        var trimmed = configuredSecret!.Trim();
+        byte[] rawKeyMaterial;
+
+        if (trimmed.StartsWith("base64:", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                rawKeyMaterial = Convert.FromBase64String(trimmed["base64:".Length..]);
+            }
+            catch (FormatException ex)
+            {
+                throw new InvalidOperationException("Configuration 'Jwe:Secret' has invalid base64 format.", ex);
+            }
+        }
+        else
+        {
+            rawKeyMaterial = Encoding.UTF8.GetBytes(trimmed);
+        }
+
+        try
+        {
+            if (rawKeyMaterial.Length < MinimumSecretBytes)
+            {
+                throw new InvalidOperationException(
+                    $"Configuration 'Jwe:Secret' must be at least {MinimumSecretBytes} bytes (256 bits).");
+            }
+
+            var info = Encoding.ASCII.GetBytes(HkdfInfoContext);
+            return HKDF.DeriveKey(HashAlgorithmName.SHA256, rawKeyMaterial, outputLength: 32, info: info);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(rawKeyMaterial);
         }
     }
 

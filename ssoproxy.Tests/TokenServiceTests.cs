@@ -9,15 +9,87 @@ namespace ssoproxy.Tests;
 
 public class TokenServiceTests
 {
-    private static IConfiguration BuildTestConfiguration()
+    private static IConfiguration BuildTestConfiguration(string? secret = null, string? keyId = null)
     {
+        var values = new Dictionary<string, string?>
+        {
+            ["Jwe:Secret"] = secret ?? "unit-test-256-bit-random-secret-key-0123456789",
+            ["Jwe:TokenExpiryMinutes"] = "30"
+        };
+
+        if (keyId is not null)
+        {
+            values["Jwe:KeyId"] = keyId;
+        }
+
         return new ConfigurationBuilder()
+            .AddInMemoryCollection(values)
+            .Build();
+    }
+
+    [Fact]
+    public void Constructor_WhenJweSecretMissing_ThrowsInvalidOperationException()
+    {
+        var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Jwe:Secret"] = "sso-development-jwe-secret-32-bytes",
-                ["Jwe:TokenExpiryMinutes"] = "30"
+                ["Jwe:Secret"] = ""
             })
             .Build();
+
+        Assert.Throws<InvalidOperationException>(() => new TokenService(new InMemoryRedisDatabase(), config));
+    }
+
+    [Fact]
+    public void Constructor_WhenJweSecretShorterThan32Bytes_ThrowsInvalidOperationException()
+    {
+        var config = BuildTestConfiguration(secret: "too-short-secret");
+
+        Assert.Throws<InvalidOperationException>(() => new TokenService(new InMemoryRedisDatabase(), config));
+    }
+
+    [Fact]
+    public void Constructor_WhenJweSecretIsValidBase64_GeneratesAndValidatesToken()
+    {
+        var randomBytes = new byte[32];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(randomBytes);
+        var base64Secret = $"base64:{Convert.ToBase64String(randomBytes)}";
+
+        var tokenService = new TokenService(new InMemoryRedisDatabase(), BuildTestConfiguration(secret: base64Secret, keyId: "k2026"));
+        var token = tokenService.GenerateJweToken("Y789000130");
+
+        Assert.True(tokenService.CheckJWEToken(token));
+    }
+
+    [Fact]
+    public void CheckJWEToken_WhenProtectedHeaderIsTampered_ReturnsFalseDueToGcmAad()
+    {
+        var tokenService = new TokenService(new InMemoryRedisDatabase(), BuildTestConfiguration());
+        var token = tokenService.GenerateJweToken("admin");
+        var parts = token.Split('.');
+
+        // 偽造一個同樣符合 alg=dir, enc=A256GCM 格式但內容被竄改的 Protected Header
+        var tamperedHeaderJson = "{\"alg\":\"dir\",\"enc\":\"A256GCM\",\"tampered\":true}";
+        var tamperedHeader = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(tamperedHeaderJson))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+
+        var tamperedToken = string.Join('.', tamperedHeader, parts[1], parts[2], parts[3], parts[4]);
+
+        Assert.False(tokenService.CheckJWEToken(tamperedToken));
+    }
+
+    [Fact]
+    public void CheckJWEToken_WhenKeyIdMismatch_ReturnsFalse()
+    {
+        var sharedSecret = "unit-test-256-bit-random-secret-key-0123456789";
+        var issuer = new TokenService(new InMemoryRedisDatabase(), BuildTestConfiguration(secret: sharedSecret, keyId: "v1"));
+        var verifier = new TokenService(new InMemoryRedisDatabase(), BuildTestConfiguration(secret: sharedSecret, keyId: "v2"));
+
+        var token = issuer.GenerateJweToken("admin");
+
+        Assert.False(verifier.CheckJWEToken(token));
     }
 
     [Fact]
