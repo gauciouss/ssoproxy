@@ -1,12 +1,16 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading.RateLimiting;
+using gd.Core;
 using gd.Extensions;
 using gd.Util;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using NLog;
 using NLog.Common;
 using NLog.Web;
+using ssoproxy.Core;
 using ssoproxy.Middleware;
 using ssoproxy.Proxy;
 using ssoproxy.Repository;
@@ -91,6 +95,67 @@ try
         options.Preload = true;
     });
 
+    // 配置速率限制（全站代理入口 + 登入端點專屬嚴格滑動視窗策略）
+    var globalPermitLimit = builder.Configuration.GetValue<int?>("RateLimiting:GlobalPermitLimit") ?? 200;
+    var globalWindowSeconds = builder.Configuration.GetValue<int?>("RateLimiting:GlobalWindowSeconds") ?? 60;
+    var loginPermitLimit = builder.Configuration.GetValue<int?>("RateLimiting:LoginPermitLimit") ?? 10;
+    var loginWindowSeconds = builder.Configuration.GetValue<int?>("RateLimiting:LoginWindowSeconds") ?? 60;
+
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.OnRejected = async (context, ct) =>
+        {
+            var clientIp = HttpUtil.GetClientIp(context.HttpContext);
+            logger.Warn(
+                "[SSO_RATE_LIMITED] Request rejected by rate limiter. ClientIp={ClientIp}, Path={Path}",
+                clientIp,
+                context.HttpContext.Request.Path.Value ?? string.Empty);
+
+            context.HttpContext.Response.ContentType = "application/json";
+            var response = new ResponseEntity(null, SsoProxyCode.TooManyRequests, 0);
+            await context.HttpContext.Response.WriteAsJsonAsync(response, ct);
+        };
+
+        options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+        {
+            if (httpContext.Request.Path.Equals("/health", StringComparison.OrdinalIgnoreCase))
+            {
+                return RateLimitPartition.GetNoLimiter("health");
+            }
+
+            var partitionKey = HttpUtil.GetClientIp(httpContext);
+            if (Util.IsEmpty(partitionKey))
+            {
+                partitionKey = "unknown";
+            }
+
+            return RateLimitPartition.GetSlidingWindowLimiter(partitionKey, _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = globalPermitLimit > 0 ? globalPermitLimit : 200,
+                Window = TimeSpan.FromSeconds(globalWindowSeconds > 0 ? globalWindowSeconds : 60),
+                SegmentsPerWindow = 4,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+        });
+
+        options.AddPolicy("login", httpContext =>
+        {
+            var partitionKey = $"login:{HttpUtil.GetClientIp(httpContext)}";
+            return RateLimitPartition.GetSlidingWindowLimiter(partitionKey, _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = loginPermitLimit > 0 ? loginPermitLimit : 10,
+                Window = TimeSpan.FromSeconds(loginWindowSeconds > 0 ? loginWindowSeconds : 60),
+                SegmentsPerWindow = 4,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+        });
+    });
+
     // 註冊 HttpClient factory，供其他需要注入 HttpClient 的服務使用
     builder.Services.AddHttpClient();
 
@@ -115,6 +180,7 @@ try
     builder.Services.AddSingleton<SqlConnectionFactory>();
     builder.Services.AddSingleton<IReverseProxyConfigDao, ReverseProxyConfigDao>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.IPathValidatorService, ssoproxy.Services.Auth.PathValidatorService>();
+    builder.Services.AddSingleton<ssoproxy.Services.Auth.ICaptchaService, ssoproxy.Services.Auth.CaptchaService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ILoginService, ssoproxy.Services.Auth.LoginService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ITokenService, ssoproxy.Services.Auth.TokenService>();
 
@@ -156,6 +222,9 @@ try
 
     // 靜態檔案支援 (放行 CSS/JS 等靜態資源載入)
     app.UseStaticFiles();
+
+    // 啟用速率限制中介軟體
+    app.UseRateLimiter();
 
     // 6. 建立統一安全過濾器，先攔截可疑的 URL / Header / Query / Form 輸入，再執行身份驗證
     app.UseMiddleware<SecurityFilterMiddleware>();

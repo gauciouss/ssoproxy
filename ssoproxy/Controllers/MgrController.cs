@@ -101,35 +101,33 @@ public class MgrController : ControllerBase
 
         try
         {
-            foreach (var cluster in request.Clusters)
-            {
-                await _configDao.SaveClusterAsync(new ReverseProxyClusterRecord(
+            var clusters = request.Clusters
+                .Select(cluster => new ReverseProxyClusterRecord(
                     cluster.ClusterId,
                     cluster.ClusterName,
-                    cluster.IsEnabled));
-            }
+                    cluster.IsEnabled))
+                .ToList();
 
-            foreach (var destination in request.Destinations)
-            {
-                await _configDao.SaveDestinationAsync(new ReverseProxyDestinationRecord(
+            var destinations = request.Destinations
+                .Select(destination => new ReverseProxyDestinationRecord(
                     destination.ClusterId,
                     destination.DestinationName,
                     destination.Address,
-                    destination.IsEnabled));
-            }
+                    destination.IsEnabled))
+                .ToList();
 
-            foreach (var route in request.Routes)
-            {
-                await _configDao.SaveRouteAsync(new ReverseProxyRouteRecord(
+            var routes = request.Routes
+                .Select(route => new ReverseProxyRouteRecord(
                     route.RouteName,
                     route.ClusterId,
                     route.Order,
                     route.MatchPath,
                     route.MatchHosts,
-                    route.IsEnabled));
-            }
+                    route.IsEnabled))
+                .ToList();
 
-            await _reverseProxyConfigService.InitializeFromDatabaseAsync();
+            await _configDao.PublishConfigAtomicallyAsync(clusters, destinations, routes, HttpContext.RequestAborted);
+            await _reverseProxyConfigService.InitializeFromDatabaseAsync(HttpContext.RequestAborted);
 
             var okResult = Ok(new ReverseProxyPublishResponse
             {

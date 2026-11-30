@@ -13,7 +13,7 @@
 | **A01:2021** 權限控制失效 (Broken Access Control) | ❌ 未通過 | **Critical** | `X-Forwarded-For` 未驗證即信任並用於繞過驗證與保護管理 API、`BypassIP` 子字串比對、繞過路徑未清除 `X-User-Info`、Open Redirect、缺少 CSRF 防護 |
 | **A02:2021** 加密機制失效 (Cryptographic Failures) | ⚠️ 程式層已修復 | **Low（部署層待補 TLS）** | 程式碼與設定檔硬編碼機密、明文 DataProtection XML、JWE GCM AAD／HKDF／`kid`、Cookie `Secure` 與 `ForwardedHeaders`/HSTS 皆已修復並通過驗證；尚餘正式部署層 TLS（MSSQL `TrustServerCertificate=False`、Redis `ssl=true`、F5/Nginx HTTPS 與 DataProtection X.509 憑證） |
 | **A03:2021** 注入攻擊 (Injection) | ⚠️ 部分風險 | **Medium** | SQL 參數化查詢本身良好，但 `SecurityFilterMiddleware` 漏檢 JSON Body、黑名單 Regex 無 Timeout 具 ReDoS 風險、未過濾換行字元具 Log Injection 風險 |
-| **A04:2021** 不安全設計 (Insecure Design) | ❌ 未通過 | **High** | 圖形驗證碼由前端產生並透過隱藏欄位送回後端比對（完全無效）、全站缺乏 Rate Limiting / 帳號鎖定、`LoginService` 回傳固定模擬使用者資料 |
+| **A04:2021** 不安全設計 (Insecure Design) | ⚠️ 已修復（保留 `mode=dev` 模擬設定） | **Low（正式身分查詢待補）** | 伺服器端一次性 Redis CAPTCHA、全站與登入滑動視窗 Rate Limiting、Redis 登入失敗鎖定、`Publish` 單一交易、Redis `ZREVRANGE` 分頁下推與 `async` Logout 皆已修復並驗證；使用者身分資料改由 `.env` `mode=dev` 控管（非 `dev` 留白並標註 `TODO` 待正式環境接軌） |
 | **A05:2021** 安全設定缺陷 (Security Misconfiguration) | ❌ 未通過 | **High** | `AllowedHosts: "*"`、缺少安全回應標頭（CSP/HSTS/XFO 等）、容器以 `root` 執行、`Development` 環境設定與 500 錯誤直接回傳 `ex.Message` |
 | **A06:2021** 危險或過舊的元件 (Vulnerable & Outdated Components) | ❌ 未通過 | **Medium-High** | Bootstrap 5.1.0 含已知 XSS CVE（CVE-2024-6484 / CVE-2024-6531）；YARP 2.1.0、NLog 5.3.0、StackExchange.Redis 2.7.33、jQuery 3.6.0 均已過舊 |
 | **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ❌ 未通過 | **Critical** | 硬編碼弱密碼且明文比對、無暴力破解防護、`/api/Mgr/tokens` 回傳未遮罩完整活體 Token、`/api/Auth/logout` 未清除 Cookie |
@@ -117,26 +117,31 @@
 
 ---
 
-### A04:2021 – Insecure Design（High）
+### A04:2021 – Insecure Design（⚠️ 已修復，保留 `mode=dev` 模擬分支待正式環境接軌｜2026-12-01 重驗）
 
-1. **前端產生並於隱藏欄位回傳的圖形驗證碼完全失效**
-   - **位置**：[SsoLogin.cshtml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L56-L116)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L47-L57)
-   - **成因**：驗證碼由前端 `Math.random()` 產生並放入 `<input type="hidden" name="captchaValue">`，後端僅比對兩個同樣來自請求的表單欄位 `captchaInput` 與 `captchaValue`，自動化腳本可輕易繞過（且 `/api/Auth/token` 完全無驗證碼）。
-   - **修復建議**：改由後端以 `RandomNumberGenerator` 產生一次性 CAPTCHA（存於 Redis 並設定短 TTL，驗證一次即刪），或整合標準伺服器端驗證機制。
+> [!NOTE]
+> **2026-12-01 修復與驗證摘要**：A04 三大類缺失皆已完成修復並通過 `dotnet build`、`dotnet format` 與 `dotnet test`（44/44 通過，含 8 項 A04 專屬單元測試）；模擬使用者資料已依需求改為透過 `.env` 的 `mode=dev` 控管，非 `dev` 模式留白並標註 `TODO`。
 
-2. **缺乏速率限制（Rate Limiting）與登入失敗鎖定**
-   - **位置**：[Program.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Program.cs)、[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs)、[AuthController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/AuthController.cs)
-   - **成因**：未設定 ASP.NET Core `AddRateLimiter` / `UseRateLimiter`，亦無登入失敗次數累計與帳號暫時鎖定。
-   - **修復建議**：針對 `/Login/SubmitSsoLogin`、`/api/Auth/token` 及整體代理入口套用滑動視窗／Token Bucket 速率限制（基於真實用戶端 IP 與帳號），並於 Redis 實作登入失敗退避／鎖定策略。
+1. **✅ 已修復 — 伺服器端一次性圖形驗證碼（取代前端產生與隱藏欄位比對）**
+   - **位置**：[ICaptchaService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/ICaptchaService.cs)、[CaptchaService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/CaptchaService.cs)、[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L49-L90)、[SsoLogin.cshtml](file:///e:/workstation/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml)、[PathValidatorService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/PathValidatorService.cs#L10-L18)
+   - **修復結果**：
+     - 改由伺服器端使用 `RandomNumberGenerator` 產生驗證碼與 SVG 圖片，答案僅存於 Redis（`ssoproxy:captcha:{captchaId}`，預設 TTL 180 秒）。
+     - 移除前端 `Math.random()` 與 `<input type="hidden" name="captchaValue">`，表單改傳 `captchaId`；點擊驗證碼圖片向 `GET /Home/Captcha`（`Cache-Control: no-store`）即時換新。
+     - `ValidateAndConsumeAsync` 採單次有效機制（無論驗證成敗皆立即自 Redis 刪除）並以 `CryptographicOperations.FixedTimeEquals` 比對。
 
-3. **硬編碼模擬使用者身分資訊與管理端操作設計缺陷**
-   - **位置**：[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L58-L70)、[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L102-L132)、[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L200-L215)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L155)
-   - **成因**：
-     - 無論哪個帳號登入，皆注入同一組硬編碼 `ID = "Y789000130"` 帳號資料至 `X-User-Info`。
-     - `MgrController.Publish` 寫入多個資料表未使用資料庫 Transaction，中途失敗將導致路由組態殘缺。
-     - `GetOnlineIdnosAsync` 先全量載入所有線上帳號並對每張 Token 逐筆查 Redis（N+1）再做記憶體分頁，高並發下容易引發效能退化或 DoS。
-     - `HomeController.Logout` 為 `void` 且呼叫 `.GetAwaiter().GetResult()`，存在執行緒池阻塞風險。
-   - **修復建議**：改為查詢實際身分來源並與登入帳號綁定；`Publish` 改以單一 Transaction 執行；將 `Logout` 改為 `async Task<IActionResult>`；將分頁下推至 Redis `ZREVRANGE` 區間查詢。
+2. **✅ 已修復 — 速率限制（Rate Limiting）與 Redis 登入失敗鎖定**
+   - **位置**：[Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L98-L163)、[LoginService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L15-L184)、[AuthController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/AuthController.cs#L38-L41)、[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L59-L74)、[SsoProxyCode.cs](file:///e:/workstation/ssoproxy/ssoproxy/Core/SsoProxyCode.cs#L20-L22)、[appsettings.json](file:///e:/workstation/ssoproxy/ssoproxy/appsettings.json#L20-L33)
+   - **修復結果**：
+     - 導入 ASP.NET Core `AddRateLimiter` / `UseRateLimiter`：全站入口依用戶端 IP 套用滑動視窗限流（預設 200 次／60 秒，放行 `/health`），並對 `/Login/SubmitSsoLogin`、`/Home/Captcha`、`/api/Auth/token` 套用嚴格 `"login"` 策略（預設 10 次／60 秒），超限回傳 HTTP 429 與 `ResponseEntity`（`SSO-009`）。
+     - `LoginService` 透過 Redis 原子遞增（`ssoproxy:auth:fail:{idno}`）與鎖定鍵（`ssoproxy:auth:lockout:{idno}`）實作帳號鎖定（預設連續失敗 5 次鎖定 15 分鐘，回傳 `SSO-008`；登入成功立即清除失敗計數）。
+
+3. **✅ 已修復（正式身分查詢留 `TODO`） — `mode` 環境變數控管模擬身分與管理端／非同步設計缺陷**
+   - **位置**：[LoginService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L131-L155)、[ReverseProxyConfigDao.cs](file:///e:/workstation/ssoproxy/ssoproxy/Repository/Proxy/ReverseProxyConfigDao.cs#L279-L407)、[MgrController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/MgrController.cs#L102-L132)、[TokenService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L199-L250)、[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L186-L209)、[docker-compose.yml](file:///e:/workstation/ssoproxy/docker-compose.yml#L36)、[.env.example](file:///e:/workstation/ssoproxy/.env.example#L1-L2)
+   - **修復結果**：
+     - 透過 `.env` 注入 `mode` 環境變數：當 `mode=dev` 時維持既有模擬身分（`Y789000130`）；非 `dev` 模式留白（`string.Empty`）並標註 `TODO`，待正式環境對接實際身分來源補齊。
+     - `MgrController.Publish` 改呼叫 `ReverseProxyConfigDao.PublishConfigAtomicallyAsync`，以單一資料庫 Transaction 包覆 Cluster／Destination／Route 寫入，中途失敗即自動 Rollback。
+     - `TokenService.GetOnlineIdnosAsync` 將預設分頁下推至 Redis `ZCARD`（`SortedSetLengthAsync`）與 `ZREVRANGE`（`SortedSetRangeByRankDescendingAsync`），避免全量載入造成 N+1 與記憶體 DoS；關鍵字查詢亦加上掃描上限。
+     - `HomeController.Logout` 改寫為 `async Task<IActionResult>`，移除 `.GetAwaiter().GetResult()` 執行緒阻塞。
 
 ---
 
@@ -234,5 +239,5 @@
 | 優先級 | 修復項目 | 對應 OWASP |
 | :---: | :--- | :--- |
 | **P0（立即阻斷）** | 1. 修正 `HttpUtil.GetClientIp` 改用 `UseForwardedHeaders`（設定 `KnownProxies`）與精確 IP/CIDR 比對，並為 `MgrController` 加上強認證<br>2. 清除所有日誌中的明文密碼、Token、Cookie 與 `userInfo`，調整 `nlog.config` 層級<br>3. 在 `GlobalDefenseMiddleware` 入口無條件移除外部傳入的 `X-User-Info`<br>4. ~~移除寫死 JWE 金鑰、明文密碼與版本庫內的 DataProtection XML 金鑰~~ ✅（2026-11-30 已完成程式碼與 Git 退追蹤；仍須完成舊憑證輪替） | A01, A02, A07, A09 |
-| **P1（上線前必改）** | 1. 改寫為伺服器端一次性 CAPTCHA，並在登入／Token API 導入 Rate Limiting 與帳號鎖定<br>2. `/api/Mgr/tokens` 改以 `jti` 取代回傳原始活體 Token；`/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. 修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單 Anti-CSRF（`[ValidateAntiForgeryToken]`）<br>4. ~~補齊 JWE AAD、Cookie `Secure` 旗標、HSTS~~ ✅（A02 程式層已於 2026-11-30 完成；尚餘 HTTP 安全標頭與正式環境 MSSQL/Redis/F5 TLS 憑證） | A01, A02, A04, A05, A07, A10 |
-| **P2（強化與合規）** | 1. 升級 Bootstrap（修補 XSS CVE）、jQuery、YARP、NLog、StackExchange.Redis，移除未加 SRI 的外部 CDN<br>2. Redis 反向代理快取加入 HMAC 完整性驗證、`AllowedHosts` 白名單化、Dockerfile 改用非 root 使用者<br>3. 為所有 Regex 加入 Timeout、將 `SecurityFilterMiddleware` 補齊對 JSON 的合理防禦或調整策略、修正 `Logout` sync-over-async | A03, A05, A06, A08 |
+| **P1（上線前必改）** | 1. ~~改寫為伺服器端一次性 CAPTCHA，並在登入／Token API 導入 Rate Limiting 與帳號鎖定~~ ✅（2026-12-01 已完成修復與驗證）<br>2. `/api/Mgr/tokens` 改以 `jti` 取代回傳原始活體 Token；`/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. 修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單 Anti-CSRF（`[ValidateAntiForgeryToken]`）<br>4. ~~補齊 JWE AAD、Cookie `Secure` 旗標、HSTS~~ ✅（A02 程式層已於 2026-11-30 完成；尚餘 HTTP 安全標頭與正式環境 MSSQL/Redis/F5 TLS 憑證） | A01, A02, A04, A05, A07, A10 |
+| **P2（強化與合規）** | 1. 升級 Bootstrap（修補 XSS CVE）、jQuery、YARP、NLog、StackExchange.Redis，移除未加 SRI 的外部 CDN<br>2. Redis 反向代理快取加入 HMAC 完整性驗證、`AllowedHosts` 白名單化、Dockerfile 改用非 root 使用者<br>3. 為所有 Regex 加入 Timeout、將 `SecurityFilterMiddleware` 補齊對 JSON 的合理防禦或調整策略、~~修正 `Logout` sync-over-async~~ ✅（2026-12-01 已改為 `async Task<IActionResult>`） | A03, A05, A06, A08 |

@@ -10,6 +10,9 @@ public interface IRedisDatabase
     // 刪除鍵值，若刪除成功回傳 true
     Task<bool> RemoveAsync(string key);
 
+    // 原子遞增計數器，若提供 expiry 且尚未設定過期時間則一併設定 TTL
+    Task<long> IncrementAsync(string key, TimeSpan? expiry = null);
+
     // 取得鍵值剩餘存活時間
     Task<TimeSpan?> GetTimeToLiveAsync(string key);
 
@@ -42,4 +45,10 @@ public interface IRedisDatabase
         string key,
         double minScore = double.NegativeInfinity,
         double maxScore = double.PositiveInfinity);
+
+    // 取得 SortedSet 成員總數（ZCARD）
+    Task<long> SortedSetLengthAsync(string key);
+
+    // 依排名由分數高到低分頁取得 SortedSet 成員（ZREVRANGE）
+    Task<string[]> SortedSetRangeByRankDescendingAsync(string key, long start = 0, long stop = -1);
 }

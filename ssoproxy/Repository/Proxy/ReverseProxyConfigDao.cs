@@ -276,6 +276,136 @@ public sealed class ReverseProxyConfigDao : IReverseProxyConfigDao
         return await ExecuteAsync(sql, new { clusterId, destinationName });
     }
 
+    public async Task PublishConfigAtomicallyAsync(
+        IEnumerable<ReverseProxyClusterRecord> clusters,
+        IEnumerable<ReverseProxyDestinationRecord> destinations,
+        IEnumerable<ReverseProxyRouteRecord> routes,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(clusters);
+        ArgumentNullException.ThrowIfNull(destinations);
+        ArgumentNullException.ThrowIfNull(routes);
+
+        const string saveClusterSql = @"
+            IF EXISTS (SELECT 1 FROM dbo.proxy_cluster WHERE cluster_id = @clusterId)
+            BEGIN
+                UPDATE dbo.proxy_cluster
+                SET cluster_name = @clusterName,
+                    is_enabled = @isEnabled,
+                    updated_at = SYSUTCDATETIME()
+                WHERE cluster_id = @clusterId;
+            END
+            ELSE
+            BEGIN
+                INSERT INTO dbo.proxy_cluster (cluster_id, cluster_name, is_enabled)
+                VALUES (@clusterId, @clusterName, @isEnabled);
+            END;";
+
+        const string saveDestinationSql = @"
+            IF EXISTS (SELECT 1 FROM dbo.proxy_destination WHERE cluster_id = @clusterId AND destination_name = @destinationName)
+            BEGIN
+                UPDATE dbo.proxy_destination
+                SET destination_address = @destinationAddress,
+                    is_enabled = @isEnabled,
+                    updated_at = SYSUTCDATETIME()
+                WHERE cluster_id = @clusterId AND destination_name = @destinationName;
+            END
+            ELSE
+            BEGIN
+                INSERT INTO dbo.proxy_destination (cluster_id, destination_name, destination_address, is_enabled)
+                VALUES (@clusterId, @destinationName, @destinationAddress, @isEnabled);
+            END;";
+
+        const string saveRouteSql = @"
+            IF EXISTS (SELECT 1 FROM dbo.proxy_route WHERE route_name = @routeName)
+            BEGIN
+                UPDATE dbo.proxy_route
+                SET cluster_id = @clusterId,
+                    route_order = @routeOrder,
+                    match_path = @matchPath,
+                    match_hosts = @matchHosts,
+                    is_enabled = @isEnabled,
+                    updated_at = SYSUTCDATETIME()
+                WHERE route_name = @routeName;
+            END
+            ELSE
+            BEGIN
+                INSERT INTO dbo.proxy_route (route_name, cluster_id, route_order, match_path, match_hosts, is_enabled)
+                VALUES (@routeName, @clusterId, @routeOrder, @matchPath, @matchHosts, @isEnabled);
+            END;";
+
+        await using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+
+        try
+        {
+            foreach (var cluster in clusters)
+            {
+                ArgumentNullException.ThrowIfNull(cluster);
+                ArgumentException.ThrowIfNullOrWhiteSpace(cluster.ClusterId);
+                await ExecuteInTransactionAsync(connection, transaction, saveClusterSql, new
+                {
+                    clusterId = cluster.ClusterId,
+                    clusterName = (object?)cluster.ClusterName ?? DBNull.Value,
+                    isEnabled = cluster.IsEnabled ? 1 : 0
+                }, ct);
+            }
+
+            foreach (var destination in destinations)
+            {
+                ArgumentNullException.ThrowIfNull(destination);
+                ArgumentException.ThrowIfNullOrWhiteSpace(destination.ClusterId);
+                ArgumentException.ThrowIfNullOrWhiteSpace(destination.DestinationName);
+                ArgumentException.ThrowIfNullOrWhiteSpace(destination.Address);
+                await ExecuteInTransactionAsync(connection, transaction, saveDestinationSql, new
+                {
+                    clusterId = destination.ClusterId,
+                    destinationName = destination.DestinationName,
+                    destinationAddress = destination.Address,
+                    isEnabled = destination.IsEnabled ? 1 : 0
+                }, ct);
+            }
+
+            foreach (var route in routes)
+            {
+                ArgumentNullException.ThrowIfNull(route);
+                ArgumentException.ThrowIfNullOrWhiteSpace(route.RouteName);
+                ArgumentException.ThrowIfNullOrWhiteSpace(route.ClusterId);
+                await ExecuteInTransactionAsync(connection, transaction, saveRouteSql, new
+                {
+                    routeName = route.RouteName,
+                    clusterId = route.ClusterId,
+                    routeOrder = route.Order,
+                    matchPath = (object?)route.MatchPath ?? DBNull.Value,
+                    matchHosts = (object?)route.MatchHosts ?? DBNull.Value,
+                    isEnabled = route.IsEnabled ? 1 : 0
+                }, ct);
+            }
+
+            await transaction.CommitAsync(ct);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private static async Task ExecuteInTransactionAsync(
+        DbConnection connection,
+        DbTransaction transaction,
+        string sql,
+        object parameters,
+        CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        AddParameters(command, parameters);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     private async Task<List<T>> QueryListAsync<T>(string sql, Func<DbDataReader, T> projector, object? parameters = null)
     {
         await using var connection = _connectionFactory.CreateConnection();

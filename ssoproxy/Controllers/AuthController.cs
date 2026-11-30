@@ -2,6 +2,7 @@ using System.Text.Json;
 using gd.Core;
 using gd.Util;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NLog;
 using ssoproxy.Models;
 using ssoproxy.Services.Auth;
@@ -36,6 +37,7 @@ public class AuthController : ControllerBase
     /// <returns></returns>
     [HttpPost]
     [HttpPost("token")]
+    [EnableRateLimiting("login")]
     public async Task<ResponseEntity> CreateToken([FromBody] TokenRequest request)
     {
         var profiler = new Profiler();

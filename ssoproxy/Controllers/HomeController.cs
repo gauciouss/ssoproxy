@@ -2,6 +2,7 @@ using System.Diagnostics;
 using gd.Core;
 using gd.Util;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NLog;
 using ssoproxy.Models;
 using ssoproxy.Services.Auth;
@@ -14,17 +15,20 @@ public class HomeController : Controller
     private readonly ILoginService _loginService;
     private readonly IConfiguration _configuration;
     private readonly ITokenService _tokenService;
+    private readonly ICaptchaService _captchaService;
     private readonly IWebHostEnvironment _environment;
 
     public HomeController(
         ILoginService loginService,
         IConfiguration configuration,
         ITokenService tokenService,
+        ICaptchaService captchaService,
         IWebHostEnvironment environment)
     {
         _loginService = loginService;
         _configuration = configuration;
         _tokenService = tokenService;
+        _captchaService = captchaService;
         _environment = environment;
     }
 
@@ -41,24 +45,48 @@ public class HomeController : Controller
 
 
     [HttpGet("/Home/SsoLogin")]
-    public IActionResult SsoLogin(string? returnUrl)
+    public async Task<IActionResult> SsoLogin(string? returnUrl, CancellationToken ct)
     {
+        var challenge = await _captchaService.GenerateCaptchaAsync(ct);
         ViewData["ReturnUrl"] = NormalizeReturnUrl(returnUrl);
+        ViewData["CaptchaId"] = challenge.CaptchaId;
+        ViewData["CaptchaImage"] = challenge.ImageDataUri;
         return View();
     }
 
-
+    [HttpGet("/Home/Captcha")]
+    [EnableRateLimiting("login")]
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> GetCaptcha(CancellationToken ct)
+    {
+        var challenge = await _captchaService.GenerateCaptchaAsync(ct);
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new
+        {
+            captchaId = challenge.CaptchaId,
+            imageDataUri = challenge.ImageDataUri
+        });
+    }
 
     [HttpPost("/Login/SubmitSsoLogin")]
-    public async Task<IActionResult> SubmitSsoLogin(string username, string password, string captchaValue, string captchaInput, string? returnUrl)
+    [EnableRateLimiting("login")]
+    public async Task<IActionResult> SubmitSsoLogin(
+        string username,
+        string password,
+        string captchaId,
+        string captchaInput,
+        string? returnUrl,
+        CancellationToken ct)
     {
-        Profiler profiler = new Profiler();
+        var profiler = new Profiler(nameof(HomeController));
         _logger.Trace(profiler.StartLog("Processing SSO login request. username={Username}, returnUrl={ReturnUrl}"), username, returnUrl);
-        // 1. 後端進行圖形驗證碼二次校驗
-        if (string.IsNullOrEmpty(captchaInput) || !captchaInput.Equals(captchaValue, StringComparison.OrdinalIgnoreCase))
+
+        // 1. 伺服器端一次性圖形驗證碼校驗（驗證後立即銷毀 Redis 紀錄）
+        var isCaptchaValid = await _captchaService.ValidateAndConsumeAsync(captchaId, captchaInput, ct);
+        if (!isCaptchaValid)
         {
-            TempData["ErrorMessage"] = "圖形驗證碼比對錯誤，請重新輸入！";
-            _logger.Info(profiler.StopLog("[SSO_LOGIN_CAPTCHA_ERROR] CAPTCHA mismatch for user {Username} (captchaInput: {CaptchaInput}, captchaValue: {CaptchaValue}); please try again."), username, captchaInput, captchaValue);
+            TempData["ErrorMessage"] = "圖形驗證碼比對錯誤或已過期，請重新輸入！";
+            _logger.Info(profiler.StopLog("[SSO_LOGIN_CAPTCHA_ERROR] CAPTCHA validation failed for user {Username}."), username);
             return RedirectToAction("SsoLogin", new { returnUrl });
         }
 
@@ -160,14 +188,14 @@ public class HomeController : Controller
     /// </summary>
     /// <param name="returnUrl"></param>
     [HttpPost("Logout")]
-    public void Logout(string? returnUrl)
+    public async Task<IActionResult> Logout(string? returnUrl)
     {
         var ssoToken = Request.Cookies["sso_token"];
         if (!Util.IsEmpty(ssoToken))
         {
             _logger.Info("[SSO_LOGOUT] Logging out user.");
             // 1. 從 Redis 中移除 Token
-            _tokenService.RemoveTokenAsync(ssoToken!).GetAwaiter().GetResult();
+            await _tokenService.RemoveTokenAsync(ssoToken!);
             // 2. 從 Cookie 中刪除 Token
             Response.Cookies.Delete("sso_token", new CookieOptions
             {
@@ -178,9 +206,10 @@ public class HomeController : Controller
                 Domain = GetCookieDomain()
             });
         }
+
         var targetUrl = NormalizeReturnUrl(returnUrl);
         _logger.Info("[SSO_LOGOUT] User logged out successfully; redirecting to: {TargetUrl}", targetUrl);
-        Response.Redirect(targetUrl);
+        return Redirect(targetUrl);
     }
 
 }

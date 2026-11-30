@@ -269,6 +269,22 @@ public class TokenServiceTests
             return Task.FromResult(removedString || removedSet || removedZSet);
         }
 
+        public Task<long> IncrementAsync(string key, TimeSpan? expiry = null)
+        {
+            long current = 0;
+            if (_strings.TryGetValue(key, out var entry) &&
+                (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > DateTimeOffset.UtcNow) &&
+                long.TryParse(entry.Value, out var parsed))
+            {
+                current = parsed;
+            }
+
+            var next = current + 1;
+            DateTimeOffset? expiresAt = expiry.HasValue ? DateTimeOffset.UtcNow.Add(expiry.Value) : null;
+            _strings[key] = (next.ToString(), expiresAt);
+            return Task.FromResult(next);
+        }
+
         public Task<TimeSpan?> GetTimeToLiveAsync(string key)
         {
             if (_strings.TryGetValue(key, out var entry))
@@ -408,6 +424,44 @@ public class TokenServiceTests
                 .ToArray();
 
             return Task.FromResult(ordered);
+        }
+
+        public Task<long> SortedSetLengthAsync(string key)
+        {
+            if (!_sortedSets.TryGetValue(key, out var zset))
+            {
+                return Task.FromResult(0L);
+            }
+
+            return Task.FromResult((long)zset.Count);
+        }
+
+        public Task<string[]> SortedSetRangeByRankDescendingAsync(string key, long start = 0, long stop = -1)
+        {
+            if (!_sortedSets.TryGetValue(key, out var zset))
+            {
+                return Task.FromResult(Array.Empty<string>());
+            }
+
+            var ordered = zset
+                .OrderByDescending(kv => kv.Value)
+                .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                .Select(kv => kv.Key)
+                .ToList();
+
+            if (ordered.Count == 0 || start >= ordered.Count)
+            {
+                return Task.FromResult(Array.Empty<string>());
+            }
+
+            var effectiveStart = (int)Math.Max(0, start);
+            var effectiveStop = stop < 0 ? ordered.Count - 1 : (int)Math.Min(ordered.Count - 1, stop);
+            if (effectiveStop < effectiveStart)
+            {
+                return Task.FromResult(Array.Empty<string>());
+            }
+
+            return Task.FromResult(ordered.GetRange(effectiveStart, effectiveStop - effectiveStart + 1).ToArray());
         }
     }
 }

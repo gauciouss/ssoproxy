@@ -33,6 +33,17 @@ public class RedisDatabase : IRedisDatabase
         return await _db.KeyDeleteAsync(key);
     }
 
+    public async Task<long> IncrementAsync(string key, TimeSpan? expiry = null)
+    {
+        var count = await _db.StringIncrementAsync(key);
+        if (expiry.HasValue && (count == 1 || !(await _db.KeyTimeToLiveAsync(key)).HasValue))
+        {
+            await _db.KeyExpireAsync(key, expiry.Value);
+        }
+
+        return count;
+    }
+
     public async Task<TimeSpan?> GetTimeToLiveAsync(string key)
     {
         return await _db.KeyTimeToLiveAsync(key);
@@ -101,6 +112,25 @@ public class RedisDatabase : IRedisDatabase
             start: minScore,
             stop: maxScore,
             exclude: Exclude.None,
+            order: Order.Descending);
+
+        return values
+            .Where(v => !v.IsNullOrEmpty)
+            .Select(v => v.ToString())
+            .ToArray();
+    }
+
+    public async Task<long> SortedSetLengthAsync(string key)
+    {
+        return await _db.SortedSetLengthAsync(key);
+    }
+
+    public async Task<string[]> SortedSetRangeByRankDescendingAsync(string key, long start = 0, long stop = -1)
+    {
+        var values = await _db.SortedSetRangeByRankAsync(
+            key,
+            start: start,
+            stop: stop,
             order: Order.Descending);
 
         return values

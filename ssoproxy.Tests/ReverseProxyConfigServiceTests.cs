@@ -206,6 +206,13 @@ public class ReverseProxyConfigServiceTests
 
         public Task<int> DeleteDestinationAsync(string clusterId, string destinationName)
             => Task.FromResult(1);
+
+        public Task PublishConfigAtomicallyAsync(
+            IEnumerable<ReverseProxyClusterRecord> clusters,
+            IEnumerable<ReverseProxyDestinationRecord> destinations,
+            IEnumerable<ReverseProxyRouteRecord> routes,
+            CancellationToken ct = default)
+            => Task.CompletedTask;
     }
 
     private sealed class FakeRedisDatabase : IRedisDatabase
@@ -236,6 +243,9 @@ public class ReverseProxyConfigServiceTests
 
         public Task<bool> RemoveAsync(string key)
             => Task.FromResult(Store.Remove(key));
+
+        public Task<long> IncrementAsync(string key, TimeSpan? expiry = null)
+            => Task.FromResult(1L);
 
         public Task<TimeSpan?> GetTimeToLiveAsync(string key)
             => Task.FromResult<TimeSpan?>(Store.ContainsKey(key) ? LastExpiry : null);
@@ -268,6 +278,12 @@ public class ReverseProxyConfigServiceTests
             string key,
             double minScore = double.NegativeInfinity,
             double maxScore = double.PositiveInfinity)
+            => Task.FromResult(Array.Empty<string>());
+
+        public Task<long> SortedSetLengthAsync(string key)
+            => Task.FromResult(0L);
+
+        public Task<string[]> SortedSetRangeByRankDescendingAsync(string key, long start = 0, long stop = -1)
             => Task.FromResult(Array.Empty<string>());
     }
 }

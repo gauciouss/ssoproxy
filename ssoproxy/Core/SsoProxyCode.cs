@@ -17,5 +17,8 @@ namespace ssoproxy.Core
 
         public static readonly GDExCode MissingCredentials = new("SSO-007", "帳號或密碼為空，請輸入有效的帳號與密碼");
 
+        public static readonly GDExCode AccountLocked = new("SSO-008", "登入失敗次數過多，帳號已暫時鎖定，請稍後再試");
+
+        public static readonly GDExCode TooManyRequests = new("SSO-009", "請求過於頻繁，請稍後再試");
     }
 }

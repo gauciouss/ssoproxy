@@ -19,6 +19,7 @@ public class TokenService : ITokenService
     public const string IdnoTokensRedisKeyPrefix = "ssoproxy:tokens:idno:";
     private const int DefaultPageSize = 100;
     private const int MaxPageSize = 200;
+    private const int MaxKeywordScanCount = 5000;
     private const int MinimumSecretBytes = 32;
     private const string HkdfInfoContext = "ssoproxy-jwe-a256gcm-v1";
 
@@ -201,29 +202,50 @@ public class TokenService : ITokenService
             var nowUnix = now.ToUnixTimeSeconds();
             await _redisDb.SortedSetRemoveRangeByScoreAsync(ActiveIdnosRedisKey, double.NegativeInfinity, nowUnix);
 
-            var activeIdnos = await _redisDb.SortedSetRangeByScoreDescendingAsync(ActiveIdnosRedisKey);
-            IEnumerable<string> filteredIdnos = activeIdnos;
-            if (!Util.IsEmpty(normalizedKeyword))
+            int totalCount;
+            string[] pageCandidates;
+
+            if (Util.IsEmpty(normalizedKeyword))
             {
-                filteredIdnos = activeIdnos.Where(id => id.Contains(normalizedKeyword!, StringComparison.OrdinalIgnoreCase));
+                // 分頁下推至 Redis ZCARD / ZREVRANGE，避免全量載入所有線上帳號造成記憶體與 N+1 壓力
+                totalCount = (int)await _redisDb.SortedSetLengthAsync(ActiveIdnosRedisKey);
+                var startRank = (long)(normalizedPage - 1) * normalizedPageSize;
+                var stopRank = startRank + normalizedPageSize - 1;
+                pageCandidates = totalCount > 0 && startRank < totalCount
+                    ? await _redisDb.SortedSetRangeByRankDescendingAsync(ActiveIdnosRedisKey, startRank, stopRank)
+                    : Array.Empty<string>();
+            }
+            else
+            {
+                // 有關鍵字篩選時限制最大掃描上限並僅對當頁命中結果回查 Token 明細
+                var scannedIdnos = await _redisDb.SortedSetRangeByRankDescendingAsync(ActiveIdnosRedisKey, 0, MaxKeywordScanCount - 1);
+                var matchedIdnos = scannedIdnos
+                    .Where(id => id.Contains(normalizedKeyword!, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                totalCount = matchedIdnos.Count;
+                pageCandidates = matchedIdnos
+                    .Skip((normalizedPage - 1) * normalizedPageSize)
+                    .Take(normalizedPageSize)
+                    .ToArray();
             }
 
-            var liveSummaries = new List<OnlineIdnoSummary>();
-            foreach (var idno in filteredIdnos)
+            var pagedItems = new List<OnlineIdnoSummary>(pageCandidates.Length);
+            var prunedOnPage = 0;
+            foreach (var idno in pageCandidates)
             {
                 var summary = await BuildLiveIdnoSummaryAsync(idno, now);
                 if (summary is not null)
                 {
-                    liveSummaries.Add(summary);
+                    pagedItems.Add(summary);
+                }
+                else
+                {
+                    prunedOnPage++;
                 }
             }
 
-            var totalCount = liveSummaries.Count;
+            totalCount = Math.Max(0, totalCount - prunedOnPage);
             var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling((double)totalCount / normalizedPageSize);
-            var pagedItems = liveSummaries
-                .Skip((normalizedPage - 1) * normalizedPageSize)
-                .Take(normalizedPageSize)
-                .ToList();
 
             var result = new OnlineTokenPageResult
             {

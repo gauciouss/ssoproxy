@@ -16,4 +16,13 @@ public interface IReverseProxyConfigDao
     Task<ReverseProxyDestinationRecord?> GetDestinationAsync(string clusterId, string destinationName, bool includeDisabled = false);
     Task<int> SaveDestinationAsync(ReverseProxyDestinationRecord destination);
     Task<int> DeleteDestinationAsync(string clusterId, string destinationName);
+
+    /// <summary>
+    /// 在單一資料庫交易中原子性儲存 Clusters、Destinations 與 Routes，避免中途失敗造成組態殘缺。
+    /// </summary>
+    Task PublishConfigAtomicallyAsync(
+        IEnumerable<ReverseProxyClusterRecord> clusters,
+        IEnumerable<ReverseProxyDestinationRecord> destinations,
+        IEnumerable<ReverseProxyRouteRecord> routes,
+        CancellationToken ct = default);
 }
