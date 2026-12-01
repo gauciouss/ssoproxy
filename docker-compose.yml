@@ -34,7 +34,6 @@ services:
       ASPNETCORE_URLS: http://+:80
       SSOPROXY_CONTAINER_NAME: sso-poc-proxy-1
       mode: ${mode:-}
-      SsoCookieDomain: .gd.com
       Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
       Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'
@@ -76,7 +75,6 @@ services:
       ASPNETCORE_URLS: http://+:80
       SSOPROXY_CONTAINER_NAME: sso-poc-proxy-2
       mode: ${mode:-}
-      SsoCookieDomain: .gd.com
       Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
       Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'

@@ -16,7 +16,7 @@
 | **A04:2021** 不安全設計 (Insecure Design) | ⚠️ 已修復（保留 `mode=dev` 模擬設定） | **Low（正式身分查詢待補）** | 伺服器端一次性 Redis CAPTCHA、全站與登入滑動視窗 Rate Limiting、Redis 登入失敗鎖定、`Publish` 單一交易、Redis `ZREVRANGE` 分頁下推與 `async` Logout 皆已修復並驗證；使用者身分資料改由 `.env` `mode=dev` 控管（非 `dev` 留白並標註 `TODO` 待正式環境接軌） |
 | **A05:2021** 安全設定缺陷 (Security Misconfiguration) | ❌ 未通過 | **High** | `AllowedHosts: "*"`、缺少安全回應標頭（CSP/HSTS/XFO 等）、容器以 `root` 執行、`Development` 環境設定與 500 錯誤直接回傳 `ex.Message` |
 | **A06:2021** 危險或過舊的元件 (Vulnerable & Outdated Components) | ❌ 未通過 | **Medium-High** | Bootstrap 5.1.0 含已知 XSS CVE（CVE-2024-6484 / CVE-2024-6531）；YARP 2.1.0、NLog 5.3.0、StackExchange.Redis 2.7.33、jQuery 3.6.0 均已過舊 |
-| **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ❌ 未通過 | **Critical** | 硬編碼弱密碼且明文比對、無暴力破解防護、`/api/Mgr/tokens` 回傳未遮罩完整活體 Token、`/api/Auth/logout` 未清除 Cookie |
+| **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ❌ 未通過（部分修復） | **Critical** | 硬編碼弱密碼且明文比對、無暴力破解防護（登入鎖定已於 A04 補齊）、`/api/Mgr/tokens` 回傳未遮罩完整活體 Token；~~`/api/Auth/logout` 未清除 Cookie 與 Cookie Scope 過寬~~ ✅（2026-12-01 已修復） |
 | **A08:2021** 軟體與資料完整性失效 (Software & Data Integrity Failures) | ❌ 未通過 | **High** | 外部 CDN CSS 未設 SRI（`integrity`）、Redis 反向代理設定快取缺乏簽章／完整性校驗、JWE Protected Header 未受 GCM AAD 保護 |
 | **A09:2021** 安全記錄與監控失效 (Security Logging & Monitoring Failures) | ❌ 未通過 | **Critical** | `nlog.config` 預設 `Trace` 等級，加上 Middleware 與 Service 記錄明文表單密碼、完整 `Authorization` 標頭、完整 JWE Token 與使用者個資 |
 | **A10:2021** 伺服器端請求偽造 (SSRF) | ❌ 未通過 | **High** | `/api/Mgr/publish` 未驗證 `destination.Address` 的協定、主機與網段，結合 A01 的 IP 繞過風險可將代理指向任意內部服務或中繼資料端點 |
@@ -182,10 +182,12 @@
    - **成因**：`/api/Mgr/tokens` 回傳每個線上帳號的**完整原始 `Token`**（而不僅是 `MaskedToken` 或內部 Session ID）。一旦管理介面或 IP 白名單遭突破，攻擊者可直接竊取所有線上使用者的有效憑證進行會話劫持。
    - **修復建議**：每筆 Token 在 Redis 改以不可逆雜湊（如 SHA-256 Token ID / `jti`）作為索引與撤銷識別碼，管理查詢 API 僅回傳 `jti` 與 `MaskedToken`，絕不回傳可用於冒充登入的原始 Bearer Token。
 
-3. **API 登出未清除瀏覽器 Cookie 與 Cookie Scope 過寬**
-   - **位置**：[AuthController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/AuthController.cs#L82-L116)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L88)、[docker-compose.yml](file:///Users/davidho/workspace/ssoproxy/docker-compose.yml#L36)
-   - **成因**：`POST /api/Auth/logout` 移除 Redis 後未呼叫 `Response.Cookies.Delete("sso_token", ...)`；且 `SsoCookieDomain` 設為 `.gd.com`，若同根網域下任一子網域受損即可存取該 Cookie。
-   - **修復建議**：於 `AuthController.Logout` 同步刪除 `sso_token` Cookie，並依最小權限原則縮小 Cookie 網域範圍（或改用 `__Host-` 前綴 Cookie 若無跨子網域需求）。
+3. **✅ 已修復 — API 登出未清除瀏覽器 Cookie 與 Cookie Scope 過寬（2026-12-01 驗證通過）**
+   - **位置**：[ISsoCookieService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/ISsoCookieService.cs)、[SsoCookieService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/SsoCookieService.cs)、[AuthController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/AuthController.cs#L84-L148)、[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L109-L170)、[GlobalDefenseMiddleware.cs](file:///e:/workstation/ssoproxy/ssoproxy/Middleware/GlobalDefenseMiddleware.cs#L29-L90)、[docker-compose.yml](file:///e:/workstation/ssoproxy/docker-compose.yml#L35-L78)、[appsettings.json](file:///e:/workstation/ssoproxy/ssoproxy/appsettings.json#L19)
+   - **修復結果**：
+     - 抽出 `ISsoCookieService` / `SsoCookieService` 統一處理 Cookie 讀寫與刪除；`POST /api/Auth/logout` 與 `HomeController.Logout` 皆同步呼叫 `DeleteTokenCookie` 清除瀏覽器端 Cookie（含 `__Host-sso_token` 與 `sso_token`）。
+     - 移除 `docker-compose.yml` 過寬的 `SsoCookieDomain: .gd.com`，預設採最小權限 **Host-Only（`Domain = null`）**，且在 `Secure = true` 無跨子網域需求時自動升級使用 **`__Host-sso_token`** 前綴 Cookie；跨子網域設定須顯式列於 `Security:AllowedCookieDomains` 白名單方才放行。
+     - 經 [SsoCookieAndLogoutTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/SsoCookieAndLogoutTests.cs) 5 項單元測試驗證通過。
 
 ---
 

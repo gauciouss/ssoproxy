@@ -20,11 +20,16 @@ public class AuthController : ControllerBase
 
     private readonly ITokenService _tokenService;
     private readonly ILoginService _loginService;
+    private readonly ISsoCookieService _ssoCookieService;
 
-    public AuthController(ITokenService tokenService, ILoginService loginService)
+    public AuthController(
+        ITokenService tokenService,
+        ILoginService loginService,
+        ISsoCookieService ssoCookieService)
     {
         _tokenService = tokenService;
         _loginService = loginService;
+        _ssoCookieService = ssoCookieService;
     }
 
     /// <summary>
@@ -76,27 +81,31 @@ public class AuthController : ControllerBase
 
 
     /// <summary>
-    /// 登出使用者，從 Redis 中移除對應的 Token。
+    /// 登出使用者，從 Redis 中移除對應的 Token 並同步清除瀏覽器 SSO Cookie。
     /// 1. 從 Authorization Header 或 Cookie 中取得 Token。
     /// 2. 從 Redis 中移除 Token 對應的使用者資訊。
+    /// 3. 清除瀏覽器端 SSO Token Cookie（含 __Host-sso_token 與 sso_token）。
     /// </summary>
     /// <returns></returns>
     [HttpPost("logout")]
     public async Task<ResponseEntity> Logout()
     {
-        var profiler = new Profiler();
+        var profiler = new Profiler(nameof(AuthController));
 
         try
         {
             var authHeader = Request.Headers.Authorization.FirstOrDefault();
-            if (string.IsNullOrWhiteSpace(authHeader) && Request.Cookies.TryGetValue("sso_token", out var cookieToken))
+            if (Util.IsEmpty(authHeader) && _ssoCookieService.TryGetToken(Request, out var cookieToken))
             {
                 authHeader = $"Bearer {cookieToken}";
             }
 
-            _logger.Info(profiler.StartLog("Logging out user. AuthHeader: {AuthHeader}"), authHeader);
+            _logger.Trace(profiler.StartLog("Logging out user via API."));
 
-            if (string.IsNullOrWhiteSpace(authHeader))
+            // 無論是否有有效憑證，皆清除瀏覽器殘留之 SSO Cookie
+            _ssoCookieService.DeleteTokenCookie(HttpContext);
+
+            if (Util.IsEmpty(authHeader))
             {
                 profiler.Stop();
                 return new ResponseEntity(
@@ -106,10 +115,11 @@ public class AuthController : ControllerBase
                     execTime: profiler.ExecutionTime);
             }
 
-            string token = authHeader.Replace("Bearer ", "", StringComparison.OrdinalIgnoreCase).Trim();
+            var token = authHeader!.Replace("Bearer ", "", StringComparison.OrdinalIgnoreCase).Trim();
             await _tokenService.RemoveTokenAsync(token);
 
-            _logger.Info(profiler.StopLog("User logged out successfully. Token: {Token}"), token);
+            profiler.Stop();
+            _logger.Info(profiler.StopLog("User logged out successfully via API."));
             return new ResponseEntity(
                 body: null,
                 code: GDExCode.Success.Code,
@@ -118,6 +128,7 @@ public class AuthController : ControllerBase
         }
         catch (GDException ex)
         {
+            profiler.Stop();
             _logger.Error(ex, profiler.StopLog("Logout failed: {Message}"), ex.Message);
             return new ResponseEntity(
                 body: null,
@@ -134,12 +145,12 @@ public class AuthController : ControllerBase
     [HttpGet("Me")]
     public async Task<ResponseEntity> Me()
     {
-        var profiler = new Profiler();
+        var profiler = new Profiler(nameof(AuthController));
 
         // 1. 從 Authorization Header 或 Cookie 中取得 Token
         // 2. 驗證 Token 是否有效，並取得對應的使用者資訊
         var authHeader = Request.Headers.Authorization.FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(authHeader) && Request.Cookies.TryGetValue("sso_token", out var cookieToken))
+        if (Util.IsEmpty(authHeader) && _ssoCookieService.TryGetToken(Request, out var cookieToken))
         {
             authHeader = $"Bearer {cookieToken}";
         }

@@ -20,5 +20,7 @@ namespace ssoproxy.Core
         public static readonly GDExCode AccountLocked = new("SSO-008", "登入失敗次數過多，帳號已暫時鎖定，請稍後再試");
 
         public static readonly GDExCode TooManyRequests = new("SSO-009", "請求過於頻繁，請稍後再試");
+
+        public static readonly GDExCode InvalidIdno = new("SSO-010", "找不到對應的使用者帳號資料");
     }
 }

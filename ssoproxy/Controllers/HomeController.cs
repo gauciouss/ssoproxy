@@ -13,23 +13,20 @@ public class HomeController : Controller
 {
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
     private readonly ILoginService _loginService;
-    private readonly IConfiguration _configuration;
     private readonly ITokenService _tokenService;
     private readonly ICaptchaService _captchaService;
-    private readonly IWebHostEnvironment _environment;
+    private readonly ISsoCookieService _ssoCookieService;
 
     public HomeController(
         ILoginService loginService,
-        IConfiguration configuration,
         ITokenService tokenService,
         ICaptchaService captchaService,
-        IWebHostEnvironment environment)
+        ISsoCookieService ssoCookieService)
     {
         _loginService = loginService;
-        _configuration = configuration;
         _tokenService = tokenService;
         _captchaService = captchaService;
-        _environment = environment;
+        _ssoCookieService = ssoCookieService;
     }
 
     public IActionResult Index()
@@ -111,15 +108,7 @@ public class HomeController : Controller
 
         if (result.Success)
         {
-            Response.Cookies.Append("sso_token", result.Token!, new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = ShouldUseSecureCookie(),
-                SameSite = SameSiteMode.Lax,
-                Expires = DateTimeOffset.UtcNow.AddMinutes(result.ExpiresInMinutes),
-                Path = "/",
-                Domain = GetCookieDomain()
-            });
+            _ssoCookieService.AppendTokenCookie(HttpContext, result.Token!, result.ExpiresInMinutes);
             var targetUrl = NormalizeReturnUrl(returnUrl);
             _logger.Info(profiler.StopLog("[SSO_LOGIN_SUCCESS] User {Username} logged in successfully; target URL: {TargetUrl}"), username, targetUrl);
             return Redirect(targetUrl);
@@ -150,33 +139,6 @@ public class HomeController : Controller
         return returnUrl;
     }
 
-    private string? GetCookieDomain()
-    {
-        var configuredDomain = _configuration["SsoCookieDomain"]?.Trim();
-        if (string.IsNullOrWhiteSpace(configuredDomain))
-        {
-            return null;
-        }
-
-        var domain = configuredDomain.TrimStart('.');
-        var host = Request.Host.Host;
-        return host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
-               host.EndsWith($".{domain}", StringComparison.OrdinalIgnoreCase)
-            ? configuredDomain
-            : null;
-    }
-
-    private bool ShouldUseSecureCookie()
-    {
-        var configured = _configuration.GetValue<bool?>("Security:RequireSecureCookie");
-        if (configured.HasValue)
-        {
-            return configured.Value;
-        }
-
-        return Request.IsHttps || !_environment.IsDevelopment();
-    }
-
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {
@@ -190,22 +152,15 @@ public class HomeController : Controller
     [HttpPost("Logout")]
     public async Task<IActionResult> Logout(string? returnUrl)
     {
-        var ssoToken = Request.Cookies["sso_token"];
-        if (!Util.IsEmpty(ssoToken))
+        if (_ssoCookieService.TryGetToken(Request, out var ssoToken) && !Util.IsEmpty(ssoToken))
         {
             _logger.Info("[SSO_LOGOUT] Logging out user.");
             // 1. 從 Redis 中移除 Token
             await _tokenService.RemoveTokenAsync(ssoToken!);
-            // 2. 從 Cookie 中刪除 Token
-            Response.Cookies.Delete("sso_token", new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = ShouldUseSecureCookie(),
-                SameSite = SameSiteMode.Lax,
-                Path = "/",
-                Domain = GetCookieDomain()
-            });
         }
+
+        // 2. 從 Cookie 中刪除 Token（含 __Host-sso_token 與 sso_token）
+        _ssoCookieService.DeleteTokenCookie(HttpContext);
 
         var targetUrl = NormalizeReturnUrl(returnUrl);
         _logger.Info("[SSO_LOGOUT] User logged out successfully; redirecting to: {TargetUrl}", targetUrl);

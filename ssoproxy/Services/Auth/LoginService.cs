@@ -84,7 +84,7 @@ public class LoginService : ILoginService
             }
 
             // 檢查是否為模擬帳號或管理者帳號
-            // TODO 之後這裡要改call中台
+            // TODO 之後這裡要改call中台API來檢查(trustCheck)
             var isLegacySsoUser = string.Equals(normalizedIdno, "Y789000130", StringComparison.Ordinal) &&
                                   string.Equals(password, "0000", StringComparison.Ordinal);
 
@@ -102,7 +102,7 @@ public class LoginService : ILoginService
             await ClearLoginFailureStateAsync(normalizedIdno);
 
             var token = _tokenService.GenerateJweToken(normalizedIdno);
-            var userJson = BuildUserProfileJson();
+            var userJson = BuildUserProfileJson(normalizedIdno);
 
             await _tokenService.AddTokenAsync(token, userJson, TimeSpan.FromMinutes(_tokenExpiryMinutes));
 
@@ -136,13 +136,13 @@ public class LoginService : ILoginService
     /// <summary>
     /// 取得使用者帳號資料
     /// </summary>
-    private string BuildUserProfileJson()
+    private string BuildUserProfileJson(string idno)
     {
         var runMode = _configuration["mode"];
         if (string.Equals(runMode?.Trim(), "dev", StringComparison.OrdinalIgnoreCase))
         {
             // mode=dev：維持既有模擬使用者身分資料（Y789000130）
-            return JsonSerializer.Serialize(
+            /*return JsonSerializer.Serialize(
                 new[]
                 {
                     new
@@ -154,11 +154,19 @@ public class LoginService : ILoginService
                             OSB = new[] { new { acno = "20009103003", bhno = "9228", name = "OSB帳號" } }
                         }
                     }
-                });
+                });*/
+            var fakeData = _configuration.GetSection("fakeData")[idno];
+            if (fakeData == null)
+            {
+                throw new GDException(SsoProxyCode.InvalidIdno);
+            }
+            return fakeData;
         }
-
-        // TODO: 正式環境（mode != dev）待實作從正式身分驗證／使用者資料庫查詢實際帳號資料並與登入 idno 綁定
-        return string.Empty;
+        else
+        {
+            // TODO: 正式環境（mode != dev）待實作從正式身分驗證／使用者資料庫查詢實際帳號資料並與登入 idno 綁定
+            return string.Empty;
+        }
     }
 
     private async Task RecordFailedLoginAttemptAsync(string normalizedIdno)

@@ -180,6 +180,7 @@ try
     builder.Services.AddSingleton<SqlConnectionFactory>();
     builder.Services.AddSingleton<IReverseProxyConfigDao, ReverseProxyConfigDao>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.IPathValidatorService, ssoproxy.Services.Auth.PathValidatorService>();
+    builder.Services.AddSingleton<ssoproxy.Services.Auth.ISsoCookieService, ssoproxy.Services.Auth.SsoCookieService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ICaptchaService, ssoproxy.Services.Auth.CaptchaService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ILoginService, ssoproxy.Services.Auth.LoginService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ITokenService, ssoproxy.Services.Auth.TokenService>();

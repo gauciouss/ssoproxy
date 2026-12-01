@@ -101,21 +101,39 @@ public class A04SecurityTests
     }
 
     [Fact]
-    public async Task LoginService_WhenModeIsDev_StoresMockUserProfileWithY789000130()
+    public async Task LoginService_WhenModeIsDev_StoresConfiguredFakeUserProfileForIdno()
     {
         var redis = new TestRedisDatabase();
-        var config = BuildConfiguration(new Dictionary<string, string?> { ["mode"] = "dev" });
+        var config = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["mode"] = "dev",
+            ["fakeData:Y789000130"] = "[{\"ID\":\"Y789000130\"}]"
+        });
         var tokenService = new TokenService(redis, config);
         var loginService = new LoginService(tokenService, redis, config);
 
-        var result = await loginService.AuthenticateAsync("admin", "admin123");
+        var result = await loginService.AuthenticateAsync("Y789000130", "0000");
 
         Assert.True(result.Success);
         Assert.False(string.IsNullOrWhiteSpace(result.Token));
 
         var storedUserJson = await redis.GetStringAsync(result.Token!);
-        Assert.NotNull(storedUserJson);
-        Assert.Contains("Y789000130", storedUserJson);
+        Assert.Equal("[{\"ID\":\"Y789000130\"}]", storedUserJson);
+    }
+
+    [Fact]
+    public async Task LoginService_WhenModeIsDevAndFakeDataMissing_ThrowsInvalidIdno()
+    {
+        var redis = new TestRedisDatabase();
+        var config = BuildConfiguration(new Dictionary<string, string?>
+        {
+            ["mode"] = "dev"
+        });
+        var tokenService = new TokenService(redis, config);
+        var loginService = new LoginService(tokenService, redis, config);
+
+        var ex = await Assert.ThrowsAsync<GDException>(() => loginService.AuthenticateAsync("admin", "admin123"));
+        Assert.Equal(SsoProxyCode.InvalidIdno.Code, ex.ErrorCode);
     }
 
     [Fact]

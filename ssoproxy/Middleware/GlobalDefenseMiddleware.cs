@@ -26,15 +26,21 @@ namespace ssoproxy.Middleware
 
         private IRedisDatabase _redisDatabase;
 
-        private ITokenService _tokenService;
+        private readonly ITokenService _tokenService;
+        private readonly ISsoCookieService _ssoCookieService;
+        private readonly IConfiguration _configuration;
 
-        private IConfiguration _configuration;
-
-        public GlobalDefenseMiddleware(RequestDelegate next, IRedisDatabase redisDatabase, ITokenService tokenService, IConfiguration configuration)
+        public GlobalDefenseMiddleware(
+            RequestDelegate next,
+            IRedisDatabase redisDatabase,
+            ITokenService tokenService,
+            ISsoCookieService ssoCookieService,
+            IConfiguration configuration)
         {
             _next = next;
             _redisDatabase = redisDatabase;
             _tokenService = tokenService;
+            _ssoCookieService = ssoCookieService;
             _configuration = configuration;
         }
 
@@ -79,7 +85,7 @@ namespace ssoproxy.Middleware
 
                 var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
                 if (Util.IsEmpty(authHeader) &&
-                    context.Request.Cookies.TryGetValue("sso_token", out var cookieToken) &&
+                    _ssoCookieService.TryGetToken(context.Request, out var cookieToken) &&
                     !Util.IsEmpty(cookieToken))
                 {
                     authHeader = $"Bearer {cookieToken}";
