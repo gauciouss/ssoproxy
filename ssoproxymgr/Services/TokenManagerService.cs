@@ -1,5 +1,4 @@
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 using gd.Core;
 using gd.Util;
@@ -112,6 +111,12 @@ public sealed class TokenManagerService : ITokenManagerService
         }
     }
 
+    /// <summary>
+    /// 透過ID註銷所有的 token
+    /// </summary>
+    /// <param name="idno"></param>
+    /// <param name="ct"></param>
+    /// <returns></returns>
     public async Task<RevokeIdnoTokensResult> RevokeByIdnoAsync(string idno, CancellationToken ct = default)
     {
         var profiler = new Profiler(nameof(TokenManagerService));
@@ -159,6 +164,12 @@ public sealed class TokenManagerService : ITokenManagerService
         }
     }
 
+    /// <summary>
+    /// 註銷單一 token
+    /// </summary>
+    /// <param name="token"></param>
+    /// <param name="ct"></param>
+    /// <returns></returns>
     public async Task<RevokeSingleTokenResult> RevokeTokenAsync(string token, CancellationToken ct = default)
     {
         var profiler = new Profiler(nameof(TokenManagerService));

@@ -78,6 +78,7 @@ public class AccountController : Controller
                 string.Equals(password, expectedPassword, StringComparison.Ordinal))
             {
                 string proxyToken = string.Empty;
+                // In dev environment, no need to get proxy token.
                 if (environment != "development" && string.IsNullOrWhiteSpace(proxyToken))
                 {
                     proxyToken = await GetSsoProxyTokenAsync() ?? string.Empty;
