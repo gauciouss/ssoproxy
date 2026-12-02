@@ -156,7 +156,7 @@ try
         });
     });
 
-    // 註冊 HttpClient factory，供其他需要注入 HttpClient 的服務使用
+    // 1.註冊 HttpClient factory，供其他需要注入 HttpClient 的服務使用
     builder.Services.AddHttpClient();
 
     // 2. 一行程式碼動態掃描並註冊該命名空間下所有的 Service 類別
@@ -233,7 +233,7 @@ try
     // 7. 全局防禦 Middleware (包含由 IPathValidatorService 處理的免檢驗過濾，以及 Token 驗證)
     app.UseMiddleware<GlobalDefenseMiddleware>();
 
-    // 設定 MVC 預設路由，優先處理登入頁等本機 Controller 路由
+    // 8.設定 MVC 預設路由，優先處理登入頁等本機 Controller 路由
     app.MapControllerRoute(
         name: "default",
         pattern: "Home/{action=Index}/{id?}");
@@ -241,8 +241,32 @@ try
     // 設定 YARP Reverse Proxy 路由 (再處理 host-based 轉發)
     app.MapReverseProxy();
 
-    // 7. 註冊health check endpoint
+    // 9. 註冊health check endpoint
     app.MapHealthChecks("/health").AllowAnonymous();
+
+    // 10. 仔入模擬資料
+    //  讀取 mode 並判斷是否為 developer 模式
+    var mode = builder.Configuration.GetValue<string>("mode");
+    var isDeveloper = string.Equals(mode, "developer", StringComparison.OrdinalIgnoreCase);
+
+    //  依模式決定是否載入 fakeData
+    Dictionary<string, UserAccountSet> fakeData;
+
+    if (isDeveloper)
+    {
+        // 自動將 appsettings.json 裡的 fakeData 區段轉為強型別 Dictionary
+        fakeData = builder.Configuration
+            .GetSection("fakeData")
+            .Get<Dictionary<string, UserAccountSet>>() ?? new();
+    }
+    else
+    {
+        // 非 developer 模式回傳空字典，確保安全性與防呆
+        fakeData = new Dictionary<string, UserAccountSet>();
+    }
+
+    //  註冊為 Singleton 供全站 Service / Controller 注入使用
+    builder.Services.AddSingleton(fakeData);
 
     app.Run();
 }

@@ -116,14 +116,15 @@ public class TokenService : ITokenService
             }
 
             var effectiveExpiry = expiry ?? TimeSpan.FromMinutes(_tokenExpiryMinutes);
+            _logger.Debug("[SSO_TOKEN_ADD] Adding (Token: {0}, UserJson: {1}, Expiry: {2}", token, userJson, effectiveExpiry);
             await _redisDb.SetStringAsync(token, userJson, effectiveExpiry);
 
             if (TryReadTokenMetadata(token, out var idno, out _, out var expiresAtUtc) && !Util.IsEmpty(idno))
             {
                 var idnoKey = GetIdnoTokensKey(idno);
                 await _redisDb.SetAddAsync(idnoKey, token, effectiveExpiry);
-
                 var expiryUnix = (expiresAtUtc ?? DateTimeOffset.UtcNow.Add(effectiveExpiry)).ToUnixTimeSeconds();
+
                 var existingScore = await _redisDb.SortedSetScoreAsync(ActiveIdnosRedisKey, idno);
                 if (!existingScore.HasValue || expiryUnix > existingScore.Value)
                 {
