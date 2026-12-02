@@ -18,6 +18,7 @@ using ssoproxy.Repository.Proxy;
 using ssoproxy.Services.Auth;
 using ssoproxy.Services.Proxy;
 using Yarp.ReverseProxy.Configuration;
+using ssoproxy.Models;
 
 var containerName = Environment.GetEnvironmentVariable("SSOPROXY_CONTAINER_NAME");
 if (Util.IsEmpty(containerName))
@@ -246,7 +247,8 @@ try
 
     // 10. 仔入模擬資料
     //  讀取 mode 並判斷是否為 developer 模式
-    var mode = builder.Configuration.GetValue<string>("mode");
+    var mode = builder.Configuration.GetValue<string>("runtimeMode");
+    logger.Info("run mode: {}", mode);
     var isDeveloper = string.Equals(mode, "developer", StringComparison.OrdinalIgnoreCase);
 
     //  依模式決定是否載入 fakeData
@@ -264,6 +266,8 @@ try
         // 非 developer 模式回傳空字典，確保安全性與防呆
         fakeData = new Dictionary<string, UserAccountSet>();
     }
+
+    logger.Debug("fake data: {FakeData}", fakeData);
 
     //  註冊為 Singleton 供全站 Service / Controller 注入使用
     builder.Services.AddSingleton(fakeData);
