@@ -30,18 +30,18 @@ public class LoginService : ILoginService
     private readonly IConfiguration _configuration;
     private readonly string _managerUsername;
     private readonly string _managerPassword;
-    private readonly string _mode = "developer";
+    private Dictionary<string, UserAccountSet> _fakeData;
 
     public LoginService(
         ITokenService tokenService,
         IRedisDatabase redisDb,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        Dictionary<string, UserAccountSet> fakeData = null)
     {
-        //TODO 查問題: 為何mode會是空值?
-        //_mode = configuration.GetValue<string>("mode") ?? "developer";
         _tokenService = tokenService ?? throw new ArgumentNullException(nameof(tokenService));
         _redisDb = redisDb ?? throw new ArgumentNullException(nameof(redisDb));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+        _fakeData = fakeData;
 
         _tokenExpiryMinutes = configuration.GetValue<int>("Jwe:TokenExpiryMinutes", _tokenExpiryMinutes);
         _managerUsername = configuration["ManagerAuth:Username"] ?? "admin";
@@ -144,15 +144,16 @@ public class LoginService : ILoginService
     {
         // 判斷appSettings["mode"]值，若為developer，則維持既有模擬使用者身分資料（Y789000130）
         // 若為prod，則從Redis取得使用者帳號資料
-        _logger.Debug("_mode: {RunMode}", _mode);
-        if (string.Equals(_mode?.Trim(), "developer", StringComparison.OrdinalIgnoreCase))
+        string runtimeMode = _configuration["runtimeMode"];
+        _logger.Debug("_mode: {RunMode}", runtimeMode);
+        if (string.Equals(runtimeMode?.Trim(), "developer", StringComparison.OrdinalIgnoreCase))
         {
-            var fakeData = _configuration.GetSection("fakeData")[idno];
+            var fakeData = _fakeData;
             if (fakeData == null)
             {
                 throw new GDException(SsoProxyCode.InvalidIdno);
             }
-            return fakeData;
+            return JsonSerializer.Serialize(fakeData[idno]);
         }
         else
         {

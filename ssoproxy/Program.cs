@@ -193,6 +193,33 @@ try
     builder.Services.AddSingleton<IReverseProxyConfigService, ReverseProxyConfigService>();
     builder.Services.AddReverseProxy();
 
+    // 6. 註冊模擬資料
+    //  讀取 mode 並判斷是否為 developer 模式
+    var mode = builder.Configuration.GetValue<string>("runtimeMode");
+    logger.Info("run mode: {}", mode);
+    var isDeveloper = string.Equals(mode, "developer", StringComparison.OrdinalIgnoreCase);
+
+    //  依模式決定是否載入 fakeData
+    Dictionary<string, UserAccountSet> fakeData;
+
+    if (isDeveloper)
+    {
+        // 自動將 appsettings.json 裡的 fakeData 區段轉為強型別 Dictionary
+        fakeData = builder.Configuration
+            .GetSection("fakeData")
+            .Get<Dictionary<string, UserAccountSet>>() ?? new();
+    }
+    else
+    {
+        // 非 developer 模式回傳空字典，確保安全性與防呆
+        fakeData = new Dictionary<string, UserAccountSet>();
+    }
+
+    logger.Debug("fake data: {FakeData}", fakeData);
+
+    //  註冊為 Singleton 供全站 Service / Controller 注入使用
+    builder.Services.AddSingleton(fakeData);
+
     var app = builder.Build();
 
     // Fail-Fast 啟動檢核：確認 Jwe:Secret 已正確配置且強度足夠（>= 256-bit），避免延遲到執行期才報錯
@@ -228,13 +255,13 @@ try
     // 啟用速率限制中介軟體
     app.UseRateLimiter();
 
-    // 6. 建立統一安全過濾器，先攔截可疑的 URL / Header / Query / Form 輸入，再執行身份驗證
+    // 7. 建立統一安全過濾器，先攔截可疑的 URL / Header / Query / Form 輸入，再執行身份驗證
     app.UseMiddleware<SecurityFilterMiddleware>();
 
-    // 7. 全局防禦 Middleware (包含由 IPathValidatorService 處理的免檢驗過濾，以及 Token 驗證)
+    // 8. 全局防禦 Middleware (包含由 IPathValidatorService 處理的免檢驗過濾，以及 Token 驗證)
     app.UseMiddleware<GlobalDefenseMiddleware>();
 
-    // 8.設定 MVC 預設路由，優先處理登入頁等本機 Controller 路由
+    // 9.設定 MVC 預設路由，優先處理登入頁等本機 Controller 路由
     app.MapControllerRoute(
         name: "default",
         pattern: "Home/{action=Index}/{id?}");
@@ -242,35 +269,10 @@ try
     // 設定 YARP Reverse Proxy 路由 (再處理 host-based 轉發)
     app.MapReverseProxy();
 
-    // 9. 註冊health check endpoint
+    // 10. 註冊health check endpoint
     app.MapHealthChecks("/health").AllowAnonymous();
 
-    // 10. 仔入模擬資料
-    //  讀取 mode 並判斷是否為 developer 模式
-    var mode = builder.Configuration.GetValue<string>("runtimeMode");
-    logger.Info("run mode: {}", mode);
-    var isDeveloper = string.Equals(mode, "developer", StringComparison.OrdinalIgnoreCase);
 
-    //  依模式決定是否載入 fakeData
-    Dictionary<string, UserAccountSet> fakeData;
-
-    if (isDeveloper)
-    {
-        // 自動將 appsettings.json 裡的 fakeData 區段轉為強型別 Dictionary
-        fakeData = builder.Configuration
-            .GetSection("fakeData")
-            .Get<Dictionary<string, UserAccountSet>>() ?? new();
-    }
-    else
-    {
-        // 非 developer 模式回傳空字典，確保安全性與防呆
-        fakeData = new Dictionary<string, UserAccountSet>();
-    }
-
-    logger.Debug("fake data: {FakeData}", fakeData);
-
-    //  註冊為 Singleton 供全站 Service / Controller 注入使用
-    builder.Services.AddSingleton(fakeData);
 
     app.Run();
 }
