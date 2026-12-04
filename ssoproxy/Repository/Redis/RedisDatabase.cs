@@ -16,6 +16,12 @@ public class RedisDatabase : IRedisDatabase
         return await _db.StringGetAsync(key);
     }
 
+    public async Task<string?> GetDeleteStringAsync(string key)
+    {
+        var value = await _db.StringGetDeleteAsync(key);
+        return value.IsNull ? null : value.ToString();
+    }
+
     public async Task SetStringAsync(string key, string value, TimeSpan? expiry = null)
     {
         if (expiry.HasValue)

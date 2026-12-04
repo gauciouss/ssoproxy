@@ -10,6 +10,7 @@ public class PathValidatorService : IPathValidatorService
     private static readonly string[] SsoLoginPaths = new[]
     {
         "/Home/SsoLogin",
+        "/Home/Captcha",
         "/Home/SubmitSsoLogin",
         "/Login/SubmitSsoLogin",
         "/api/Token",

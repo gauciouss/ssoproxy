@@ -254,6 +254,20 @@ public class TokenServiceTests
             return Task.FromResult<string?>(null);
         }
 
+        public Task<string?> GetDeleteStringAsync(string key)
+        {
+            if (_strings.TryGetValue(key, out var entry))
+            {
+                _strings.Remove(key);
+                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > DateTimeOffset.UtcNow)
+                {
+                    return Task.FromResult<string?>(entry.Value);
+                }
+            }
+
+            return Task.FromResult<string?>(null);
+        }
+
         public Task SetStringAsync(string key, string value, TimeSpan? expiry = null)
         {
             DateTimeOffset? expiresAt = expiry.HasValue ? DateTimeOffset.UtcNow.Add(expiry.Value) : null;

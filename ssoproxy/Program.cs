@@ -117,6 +117,7 @@ try
     builder.Services.AddSingleton<ssoproxy.Services.Auth.IPathValidatorService, ssoproxy.Services.Auth.PathValidatorService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ILoginService, ssoproxy.Services.Auth.LoginService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ITokenService, ssoproxy.Services.Auth.TokenService>();
+    builder.Services.AddSingleton<ssoproxy.Services.Auth.ICaptchaService, ssoproxy.Services.Auth.CaptchaService>();
 
     // 5. 註冊 YARP 動態組態提供者與初始化服務（啟動後由 DB 載入並同步寫入 Redis）
     var dynamicProxyConfigProvider = new DynamicProxyConfigProvider();

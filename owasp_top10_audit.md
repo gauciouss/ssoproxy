@@ -13,7 +13,7 @@
 | **A01:2021** 權限控制失效 (Broken Access Control) | ❌ 未通過 | **Critical** | `X-Forwarded-For` 未驗證即信任並用於繞過驗證與保護管理 API、`BypassIP` 子字串比對、繞過路徑未清除 `X-User-Info`、Open Redirect、缺少 CSRF 防護 |
 | **A02:2021** 加密機制失效 (Cryptographic Failures) | ⚠️ 程式層已修復 | **Low（部署層待補 TLS）** | 程式碼與設定檔硬編碼機密、明文 DataProtection XML、JWE GCM AAD／HKDF／`kid`、Cookie `Secure` 與 `ForwardedHeaders`/HSTS 皆已修復並通過驗證；尚餘正式部署層 TLS（MSSQL `TrustServerCertificate=False`、Redis `ssl=true`、F5/Nginx HTTPS 與 DataProtection X.509 憑證） |
 | **A03:2021** 注入攻擊 (Injection) | ⚠️ 部分風險 | **Medium** | SQL 參數化查詢本身良好，但 `SecurityFilterMiddleware` 漏檢 JSON Body、黑名單 Regex 無 Timeout 具 ReDoS 風險、未過濾換行字元具 Log Injection 風險 |
-| **A04:2021** 不安全設計 (Insecure Design) | ❌ 未通過 | **High** | 圖形驗證碼由前端產生並透過隱藏欄位送回後端比對（完全無效）、全站缺乏 Rate Limiting / 帳號鎖定、`LoginService` 回傳固定模擬使用者資料 |
+| **A04:2021** 不安全設計 (Insecure Design) | ⚠️ 部分修復 | **High（尚餘限流與身分來源）** | 伺服器端一次性 PNG 圖形驗證碼（`RandomNumberGenerator` + Redis `GETDEL` + 雜湊儲存）已修復並通過驗證；尚餘全站 Rate Limiting / 帳號鎖定、`LoginService` 固定模擬使用者資料與管理端／效能設計項目 |
 | **A05:2021** 安全設定缺陷 (Security Misconfiguration) | ❌ 未通過 | **High** | `AllowedHosts: "*"`、缺少安全回應標頭（CSP/HSTS/XFO 等）、容器以 `root` 執行、`Development` 環境設定與 500 錯誤直接回傳 `ex.Message` |
 | **A06:2021** 危險或過舊的元件 (Vulnerable & Outdated Components) | ❌ 未通過 | **Medium-High** | Bootstrap 5.1.0 含已知 XSS CVE（CVE-2024-6484 / CVE-2024-6531）；YARP 2.1.0、NLog 5.3.0、StackExchange.Redis 2.7.33、jQuery 3.6.0 均已過舊 |
 | **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ❌ 未通過 | **Critical** | 硬編碼弱密碼且明文比對、無暴力破解防護、`/api/Mgr/tokens` 回傳未遮罩完整活體 Token、`/api/Auth/logout` 未清除 Cookie |
@@ -117,12 +117,14 @@
 
 ---
 
-### A04:2021 – Insecure Design（High）
+### A04:2021 – Insecure Design（⚠️ 部分修復｜伺服器端 CAPTCHA 已修復，尚餘限流與身分來源）
 
-1. **前端產生並於隱藏欄位回傳的圖形驗證碼完全失效**
-   - **位置**：[SsoLogin.cshtml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L56-L116)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L47-L57)
-   - **成因**：驗證碼由前端 `Math.random()` 產生並放入 `<input type="hidden" name="captchaValue">`，後端僅比對兩個同樣來自請求的表單欄位 `captchaInput` 與 `captchaValue`，自動化腳本可輕易繞過（且 `/api/Auth/token` 完全無驗證碼）。
-   - **修復建議**：改由後端以 `RandomNumberGenerator` 產生一次性 CAPTCHA（存於 Redis 並設定短 TTL，驗證一次即刪），或整合標準伺服器端驗證機制。
+1. **✅ 已修復 — 伺服器端一次性 PNG 圖形驗證碼（零依賴純 C# PNG + Redis `GETDEL` + 雜湊儲存）**
+   - **位置**：[CaptchaService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/CaptchaService.cs)、[CaptchaPngRenderer.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/CaptchaPngRenderer.cs)、[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L46-L115)、[SsoLogin.cshtml](file:///e:/workstation/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml)、[PathValidatorService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/PathValidatorService.cs#L10-L18)、[CaptchaServiceTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/CaptchaServiceTests.cs)
+   - **修復結果**：
+     - 已完全移除前端 JS 產生驗證碼與隱藏欄位 `captchaValue`；改由後端 `CaptchaService` 以 `RandomNumberGenerator` 產生驗證碼與 32 碼十六進位 `captchaId`，並以零外部相依純 C# `CaptchaPngRenderer` 繪製含干擾線、旋轉字元、正弦波扭曲與噪點的 24-bit RGB PNG。
+     - Redis 僅儲存 `{captchaId}:{code}` 的 SHA-256 雜湊摘要（TTL 180 秒），不存明文答案；驗證時透過 `IRedisDatabase.GetDeleteStringAsync`（`GETDEL`）原子讀取並立即刪除，以 `CryptographicOperations.FixedTimeEquals` 常數時間比對，確保單次消耗、不可重放，Redis 異常時採 fail-closed 策略。
+     - 新增免登入刷圖端點 `GET /Home/Captcha`（`no-store`）並更新 `SsoLogin.cshtml` 僅傳送不透明 `captchaId`；`/api/Auth/token` 為原生 App API 端點，維持無圖形驗證碼設計（仍待第 2 項速率限制與帳號鎖定補強）。
 
 2. **缺乏速率限制（Rate Limiting）與登入失敗鎖定**
    - **位置**：[Program.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Program.cs)、[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs)、[AuthController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/AuthController.cs)

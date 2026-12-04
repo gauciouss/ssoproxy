@@ -222,6 +222,11 @@ public class ReverseProxyConfigServiceTests
             return Task.FromResult(value);
         }
 
+        public Task<string?> GetDeleteStringAsync(string key)
+        {
+            return Task.FromResult(Store.Remove(key, out var value) ? value : null);
+        }
+
         public Task SetStringAsync(string key, string value, TimeSpan? expiry = null)
         {
             if (ThrowOnWrite)

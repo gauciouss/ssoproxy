@@ -4,6 +4,9 @@ public interface IRedisDatabase
 {
     Task<string?> GetStringAsync(string key);
 
+    // 原子讀取並刪除字串鍵值（GETDEL），若不存在回傳 null
+    Task<string?> GetDeleteStringAsync(string key);
+
     // 設定字串值，若提供 expiry 將設定過期時間
     Task SetStringAsync(string key, string value, TimeSpan? expiry = null);
 
