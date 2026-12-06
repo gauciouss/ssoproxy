@@ -134,9 +134,19 @@ namespace ssoproxy.Middleware
             catch (Exception ex)
             {
                 _logger.Error(profiler.StopLog("[SSO_GLOBAL_ERROR] TraceId: {0}, unexpected error occurred, exception: {1}"), traceId, ex.ToString());
-                /*context.Response.StatusCode = 500;
-                context.Response.ContentType = "text/plain";
-                await context.Response.WriteAsync($"Internal Server Error: {ex.Message}");*/
+                if (context.Response.HasStarted)
+                {
+                    return;
+                }
+
+                if (requestPath.Equals("/Home/Error", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                    context.Response.ContentType = "text/plain; charset=utf-8";
+                    await context.Response.WriteAsync($"系統發生內部錯誤，請提供 TraceId ({traceId}) 聯繫系統管理員。");
+                    return;
+                }
+
                 context.Response.Redirect("/Home/Error");
             }
         }

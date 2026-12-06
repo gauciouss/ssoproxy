@@ -21,10 +21,44 @@ if (Util.IsEmpty(containerName))
     containerName = "local";
 }
 
-var internalLogDir = Directory.Exists("/app/logs") ? "/app/logs" : Path.Combine(AppContext.BaseDirectory, "logs");
-
-Directory.CreateDirectory(internalLogDir);
+var internalLogDir = ResolveWritableLogDirectory();
 InternalLogger.LogFile = Path.Combine(internalLogDir, $"{containerName}-internal-nlog.{DateTimeUtil.FormatDateTime(DateTime.Now, "yyyyMMdd")}.log");
+
+static string ResolveWritableLogDirectory()
+{
+    var candidates = new[]
+    {
+        "/app/logs",
+        Path.Combine(AppContext.BaseDirectory, "logs"),
+        Path.Combine(Path.GetTempPath(), "ssoproxy-logs")
+    };
+
+    foreach (var candidate in candidates)
+    {
+        try
+        {
+            if (candidate == "/app/logs" && !Directory.Exists(candidate))
+            {
+                continue;
+            }
+
+            Directory.CreateDirectory(candidate);
+            var probeFile = Path.Combine(candidate, $".write-probe-{Guid.NewGuid():N}");
+            using (File.Create(probeFile))
+            {
+            }
+
+            File.Delete(probeFile);
+            return candidate;
+        }
+        catch
+        {
+            // 目錄不可寫入時退回下一個候選路徑
+        }
+    }
+
+    return Path.GetTempPath();
+}
 
 var logger = LogManager.Setup().LoadConfigurationFromFile("nlog.config").GetCurrentClassLogger();
 try
@@ -32,6 +66,12 @@ try
     logger.Info("******* Application starting *******");
 
     var builder = WebApplication.CreateBuilder(args);
+
+    // 關閉 Kestrel Server 標頭，避免洩露伺服器版本指紋
+    builder.WebHost.ConfigureKestrel(options =>
+    {
+        options.AddServerHeader = false;
+    });
 
     // 配置結構化 JSON Log
     builder.Logging.ClearProviders();
@@ -68,8 +108,8 @@ try
     var configuredKeyDir = builder.Configuration["DataProtection:KeyDirectory"];
     var dataProtectionKeyDir = !Util.IsEmpty(configuredKeyDir)
         ? configuredKeyDir!
-        : Directory.Exists("/root/.aspnet/DataProtection-Keys")
-            ? "/root/.aspnet/DataProtection-Keys"
+        : Directory.Exists("/app/dp-keys")
+            ? "/app/dp-keys"
             : Path.Combine(AppContext.BaseDirectory, "dp-keys");
     Directory.CreateDirectory(dataProtectionKeyDir);
 
@@ -163,17 +203,23 @@ try
     // 優先處理受信任反向代理轉傳的 X-Forwarded-Proto / X-Forwarded-For，使 Request.IsHttps 生效
     app.UseForwardedHeaders();
 
+    // 統一補齊 HTTP 安全回應標頭並移除伺服器指紋
+    app.UseMiddleware<SecurityHeadersMiddleware>();
+
     // 正式環境或顯式啟用時強制套用 HSTS 與 HTTPS 重導向
-    var enableHttpsEnforcement = !app.Environment.IsDevelopment()
-        || app.Configuration.GetValue<bool>("Security:EnableHttpsEnforcement");
+    var enableHttpsEnforcement = app.Configuration.GetValue<bool?>("Security:EnableHttpsEnforcement")
+        ?? !app.Environment.IsDevelopment();
     if (enableHttpsEnforcement)
     {
         app.UseHsts();
         app.UseHttpsRedirection();
     }
 
-    // 靜態檔案支援 (放行 CSS/JS 等靜態資源載入)
+    // 靜態檔案支援（須位於 UseRouting 之前，避免 YARP catch-all 路由先命中導致本機 CSS/JS 被轉發至後端）
     app.UseStaticFiles();
+
+    // 顯式啟用路由匹配，確保 StaticFiles 先行處理本機靜態資源
+    app.UseRouting();
 
     // 6. 建立統一安全過濾器，先攔截可疑的 URL / Header / Query / Form 輸入，再執行身份驗證
     app.UseMiddleware<SecurityFilterMiddleware>();

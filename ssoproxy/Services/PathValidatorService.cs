@@ -11,6 +11,7 @@ public class PathValidatorService : IPathValidatorService
     {
         "/Home/SsoLogin",
         "/Home/Captcha",
+        "/Home/Error",
         "/Home/SubmitSsoLogin",
         "/Login/SubmitSsoLogin",
         "/api/Token",

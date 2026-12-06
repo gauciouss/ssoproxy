@@ -219,8 +219,6 @@ public class TokenServiceTests
     /// 測試 `RemoveTokenAsync` 方法，當提供 `token` 時，是否能正確移除該 Token。
     /// </summary>
     /// <returns></returns>
-    /// </summary>
-    /// <returns></returns>
     [Fact]
     public async Task RemoveTokenAsync_UpdatesIndexAndRemovesIdnoOnlyWhenLastTokenRemoved()
     {
@@ -281,6 +279,19 @@ public class TokenServiceTests
     {
         var redis = new InMemoryRedisDatabase();
         var tokenService = new TokenService(redis, BuildTestConfiguration());
+        var token = tokenService.GenerateJweToken("E555555555");
+
+        await tokenService.AddTokenAsync(token, "{\"id\":\"E555555555\",\"ver\":1}", TimeSpan.FromMinutes(10));
+        await tokenService.AddTokenAsync(token, "{\"id\":\"E555555555\",\"ver\":2}", TimeSpan.FromMinutes(30));
+
+        var validated = await tokenService.ValidateTokenAsync($"Bearer {token}");
+        var online = await tokenService.GetOnlineIdnosAsync("E555555555");
+
+        Assert.Equal("{\"id\":\"E555555555\",\"ver\":2}", validated);
+        Assert.Single(online.Items);
+        Assert.Equal(1, online.Items[0].ActiveTokenCount);
+    }
+
     private sealed class InMemoryRedisDatabase : IRedisDatabase
     {
         private readonly Dictionary<string, (string Value, DateTimeOffset? ExpiresAtUtc)> _strings = new(StringComparer.Ordinal);

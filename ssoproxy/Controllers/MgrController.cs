@@ -144,10 +144,13 @@ public class MgrController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new ReverseProxyPublishResponse
+            var traceId = HttpContext?.TraceIdentifier;
+            _logger.Error(ex, p.StopLog("[MGR_PUBLISH_ERROR] Failed to publish reverse proxy settings. TraceId={TraceId}"), traceId);
+            return StatusCode(StatusCodes.Status500InternalServerError, new ReverseProxyPublishResponse
             {
                 Success = false,
-                Message = ex.Message
+                Message = "發布反向代理設定時發生內部錯誤，請提供 TraceId 聯繫系統管理員。",
+                TraceId = traceId
             });
         }
     }
