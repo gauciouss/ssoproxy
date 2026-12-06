@@ -2,7 +2,7 @@
 
 > [!CAUTION]
 > **整體結論：目前仍無法通過 OWASP Top 10（2021）檢核。**
-> `ssoproxy` 作為網路邊界防禦與單一登入閘道，已完成 **A02 程式層**、**A05 安全設定**，以及 **A01（Open Redirect / Anti-CSRF）** 與 **A04（伺服器端一次性 PNG 驗證碼）** 的修復；但目前仍存在多項 **Critical / High** 風險，包含可被偽造的來源 IP 白名單繞過驗證、管理 API 缺乏強身分驗證、硬編碼弱帳密與管理端暴露未遮罩完整活體 Token、日誌明文記錄登入密碼與完整 Bearer Token、缺乏速率限制與帳號鎖定，以及 YARP 動態目標位址未驗證導致的 SSRF 風險。
+> `ssoproxy` 作為網路邊界防禦與單一登入閘道，已完成 **A02 程式層**、**A05 安全設定**、**A06 元件升級**，以及 **A01（Open Redirect / Anti-CSRF）** 與 **A04（伺服器端一次性 PNG 驗證碼）** 的修復；但目前仍存在多項 **Critical / High** 風險，包含可被偽造的來源 IP 白名單繞過驗證、管理 API 缺乏強身分驗證、硬編碼弱帳密與管理端暴露未遮罩完整活體 Token、日誌明文記錄登入密碼與完整 Bearer Token、缺乏速率限制與帳號鎖定，以及 YARP 動態目標位址未驗證導致的 SSRF 風險。
 
 ---
 
@@ -15,7 +15,7 @@
 | **A03:2021** 注入攻擊 (Injection) | ⚠️ 部分風險 | **Medium** | SQL 參數化查詢本身良好，但 `SecurityFilterMiddleware` 漏檢 JSON Body、黑名單 Regex 無 Timeout 具 ReDoS 風險、未過濾換行字元具 Log Injection 風險 |
 | **A04:2021** 不安全設計 (Insecure Design) | ⚠️ 部分修復 | **High（尚餘限流與身分來源）** | 伺服器端一次性 PNG 圖形驗證碼（`RandomNumberGenerator` + Redis `GETDEL` + 雜湊儲存）已修復並通過驗證；尚餘全站 Rate Limiting / 帳號鎖定、`LoginService` 固定模擬使用者資料與管理端／效能設計項目 |
 | **A05:2021** 安全設定缺陷 (Security Misconfiguration) | ✅ 已修復 | **Low** | `AllowedHosts` 白名單化、補齊安全標頭（區分本機無 `unsafe-inline` 之嚴格 CSP 與 YARP 代理 `ProxyContentSecurityPolicy`）、顯式 `UseStaticFiles` 優先順序、移除伺服器指紋與 `ex.Message`/`Development` 提示外洩、容器改用 `USER $APP_UID` + 非特權埠 `8080` + Named Volume `ssoproxy-dp-keys`、預設環境收斂為 `Production` |
-| **A06:2021** 危險或過舊的元件 (Vulnerable & Outdated Components) | ❌ 未通過 | **Medium-High** | Bootstrap 5.1.0 含已知 XSS CVE（CVE-2024-6484 / CVE-2024-6531）；YARP 2.1.0、NLog 5.3.0、StackExchange.Redis 2.7.33、jQuery 3.6.0 均已過舊 |
+| **A06:2021** 危險或過舊的元件 (Vulnerable & Outdated Components) | ✅ 已修復 | **Low** | Bootstrap 已升級至 `5.3.9`（修補 CVE-2024-6484 / CVE-2024-6531）、jQuery 升級至 `3.7.1`；NuGet 套件全面升級（`Yarp.ReverseProxy 2.3.0`、`StackExchange.Redis 3.5.0`、`Microsoft.Data.SqlClient 8.0.0`、`NLog.Web.AspNetCore 6.3.0` / `NLog.Extensions.Logging 6.3.0`、`gd` `NLog 6.2.2`），`dotnet list package --vulnerable` 零已知漏洞 |
 | **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ❌ 未通過 | **Critical** | 硬編碼弱密碼且明文比對、無暴力破解防護、`/api/Mgr/tokens` 回傳未遮罩完整活體 Token、`/api/Auth/logout` 未清除 Cookie |
 | **A08:2021** 軟體與資料完整性失效 (Software & Data Integrity Failures) | ❌ 未通過 | **High** | 外部 CDN CSS 未設 SRI（`integrity`）、Redis 反向代理設定快取缺乏簽章／完整性校驗 |
 | **A09:2021** 安全記錄與監控失效 (Security Logging & Monitoring Failures) | ❌ 未通過 | **Critical** | `nlog.config` 預設 `Trace` 等級，加上 Middleware 與 Service 記錄明文表單密碼、完整 `Authorization` 標頭、完整 JWE Token 與使用者個資 |
@@ -164,14 +164,20 @@
 
 ---
 
-### A06:2021 – Vulnerable and Outdated Components（Medium-High）
+### A06:2021 – Vulnerable and Outdated Components（✅ 已修復｜2026-12-07 重驗）
 
-- **位置**：[ssoproxy.csproj](file:///Users/davidho/workspace/ssoproxy/ssoproxy/ssoproxy.csproj#L12-L17)、[bootstrap.min.js](file:///Users/davidho/workspace/ssoproxy/ssoproxy/wwwroot/lib/bootstrap/dist/js/bootstrap.min.js)、[jquery.min.js](file:///Users/davidho/workspace/ssoproxy/ssoproxy/wwwroot/lib/jquery/dist/jquery.min.js)
-- **發現**：
-  - **Bootstrap `5.1.0`**：受已知 XSS 漏洞影響（**CVE-2024-6484**、**CVE-2024-6531**），需升級至 `5.3.3+`。
-  - **jQuery `3.6.0`**：版本較舊，建議升級至 `3.7.1+`（或移除不必要的 jQuery 依賴）。
-  - **NuGet 套件過舊**：`Yarp.ReverseProxy 2.1.0`、`StackExchange.Redis 2.7.33`、`NLog.Web.AspNetCore 5.3.0` / `NLog.Extensions.Logging 5.3.0` 均落後最新穩定版（且與同專案的 `ssoproxymgr` NLog 6.3.0 不一致）。
-- **修復建議**：升級所有前後端套件至最新安全版本，並在 CI 中加入 `dotnet list package --vulnerable --include-transitive` 自動掃描。
+> [!NOTE]
+> **2026-12-07 修復與驗證摘要**：所有過舊與含已知 CVE 之前後端元件均已升級至最新穩定版本，並經 `dotnet list package --vulnerable --include-transitive`（0 漏洞）、`dotnet list package --outdated`（`ssoproxy` / `gd` / `ssoproxymgr` 均無過舊套件）與 [A06OutdatedComponentsTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/A06OutdatedComponentsTests.cs) 驗證通過。
+
+- **位置**：[ssoproxy.csproj](file:///e:/workstation/ssoproxy/ssoproxy/ssoproxy.csproj#L11-L18)、[gd.csproj](file:///e:/workstation/ssoproxy/gd/gd.csproj#L14-L16)、[ssoproxymgr.csproj](file:///e:/workstation/ssoproxy/ssoproxymgr/ssoproxymgr.csproj#L18-L21)、[ssoproxy.Tests.csproj](file:///e:/workstation/ssoproxy/ssoproxy.Tests/ssoproxy.Tests.csproj#L9-L16)、[bootstrap.min.css](file:///e:/workstation/ssoproxy/ssoproxy/wwwroot/lib/bootstrap/dist/css/bootstrap.min.css)、[bootstrap.bundle.min.js](file:///e:/workstation/ssoproxy/ssoproxy/wwwroot/lib/bootstrap/dist/js/bootstrap.bundle.min.js)、[jquery.min.js](file:///e:/workstation/ssoproxy/ssoproxy/wwwroot/lib/jquery/dist/jquery.min.js)、[A06OutdatedComponentsTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/A06OutdatedComponentsTests.cs)
+- **修復結果**：
+  - **Bootstrap `5.1.0` → `5.3.9`**：已清除舊版殘留檔並更換為官方 `5.3.9`（修補 **CVE-2024-6484**、**CVE-2024-6531**）。
+  - **jQuery `3.6.0` → `3.7.1`**：已清除舊版 `3.6.0` 檔案並升級至 `3.7.1`。
+  - **NuGet 套件全面升級並統一版本**：
+    - `ssoproxy`：`Yarp.ReverseProxy 2.3.0`、`StackExchange.Redis 3.5.0`、`Microsoft.Data.SqlClient 8.0.0`、`NLog.Web.AspNetCore 6.3.0`、`NLog.Extensions.Logging 6.3.0`。
+    - `gd`：`NLog 6.2.2`。
+    - `ssoproxymgr`：`Microsoft.Data.SqlClient 8.0.0`、`NLog.Web.AspNetCore 6.3.0`。
+    - `ssoproxy.Tests`：`Microsoft.NET.Test.Sdk 18.12.0`、`xunit 2.9.3`、`xunit.runner.visualstudio 3.1.0`。
 
 ---
 
@@ -245,4 +251,4 @@
 | :---: | :--- | :--- |
 | **P0（立即阻斷）** | 1. 修正 `HttpUtil.GetClientIp` 改用 `UseForwardedHeaders`（設定 `KnownProxies`）與精確 IP/CIDR 比對，並為 `MgrController` 加上強認證<br>2. 清除所有日誌中的明文密碼、Token、Cookie 與 `userInfo`，調整 `nlog.config` 層級<br>3. 在 `GlobalDefenseMiddleware` 入口無條件移除外部傳入的 `X-User-Info`<br>4. ~~移除寫死 JWE 金鑰、明文密碼與版本庫內的 DataProtection XML 金鑰~~ ✅（2026-11-30 已完成程式碼與 Git 退追蹤；仍須完成舊憑證輪替） | A01, A02, A07, A09 |
 | **P1（上線前必改）** | 1. ~~改寫為伺服器端一次性 CAPTCHA~~ ✅（2026-12-05 已完成）；仍須在登入／Token API 導入 Rate Limiting 與帳號鎖定<br>2. `/api/Mgr/tokens` 改以 `jti` 取代回傳原始活體 Token；`/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. ~~修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單／Cookie API Anti-CSRF（`[ValidateAntiForgeryToken]`）~~ ✅（2026-12-05 已完成）<br>4. ~~補齊 JWE AAD、Cookie `Secure` 旗標、HSTS 與 HTTP 安全標頭~~ ✅（A02 程式層與 A05 已於 2026-12-06 完成；尚餘正式環境 MSSQL/Redis/F5 TLS 憑證與啟用 HTTPS 旗標） | A01, A02, A04, A05, A07, A10 |
-| **P2（強化與合規）** | 1. 升級 Bootstrap（修補 XSS CVE）、jQuery、YARP、NLog、StackExchange.Redis，移除未加 SRI 的外部 CDN<br>2. ~~`AllowedHosts` 白名單化、Dockerfile 改用非 root 使用者~~ ✅（2026-12-06 已完成）；仍須為 Redis 反向代理快取加入 HMAC 完整性驗證<br>3. 為所有 Regex 加入 Timeout、將 `SecurityFilterMiddleware` 補齊對 JSON 的合理防禦或調整策略、修正 `Logout` sync-over-async | A03, A05, A06, A08 |
+| **P2（強化與合規）** | 1. ~~升級 Bootstrap（修補 XSS CVE）、jQuery、YARP、NLog、StackExchange.Redis~~ ✅（2026-12-07 已完成）；仍須移除未加 SRI 的外部 CDN（A08）<br>2. ~~`AllowedHosts` 白名單化、Dockerfile 改用非 root 使用者~~ ✅（2026-12-06 已完成）；仍須為 Redis 反向代理快取加入 HMAC 完整性驗證<br>3. 為所有 Regex 加入 Timeout、將 `SecurityFilterMiddleware` 補齊對 JSON 的合理防禦或調整策略、修正 `Logout` sync-over-async | A03, A05, A06, A08 |
