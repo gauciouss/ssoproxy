@@ -19,11 +19,13 @@ public class AuthController : ControllerBase
 
     private readonly ITokenService _tokenService;
     private readonly ILoginService _loginService;
+    private readonly IConfiguration? _configuration;
 
-    public AuthController(ITokenService tokenService, ILoginService loginService)
+    public AuthController(ITokenService tokenService, ILoginService loginService, IConfiguration? configuration = null)
     {
         _tokenService = tokenService;
         _loginService = loginService;
+        _configuration = configuration;
     }
 
     /// <summary>
@@ -87,9 +89,25 @@ public class AuthController : ControllerBase
         try
         {
             var authHeader = Request.Headers.Authorization.FirstOrDefault();
-            if (string.IsNullOrWhiteSpace(authHeader) && Request.Cookies.TryGetValue("sso_token", out var cookieToken))
+            var isCookieAuthenticated = string.IsNullOrWhiteSpace(authHeader) &&
+                                        Request.Cookies.TryGetValue("sso_token", out var cookieToken) &&
+                                        !string.IsNullOrWhiteSpace(cookieToken);
+
+            if (isCookieAuthenticated)
             {
-                authHeader = $"Bearer {cookieToken}";
+                if (!CookieCsrfValidator.IsSameOriginRequest(Request, _configuration))
+                {
+                    profiler.Stop();
+                    _logger.Warn(profiler.StopLog("[SSO_CSRF_BLOCKED] Rejected cross-site cookie logout request. Host={Host}"), Request.Host.Value);
+                    Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return new ResponseEntity(
+                        body: null,
+                        code: GDExCode.Forbidden.Code,
+                        message: GDExCode.Forbidden.Message,
+                        execTime: profiler.ExecutionTime);
+                }
+
+                authHeader = $"Bearer {Request.Cookies["sso_token"]}";
             }
 
             _logger.Info(profiler.StartLog("Logging out user. AuthHeader: {AuthHeader}"), authHeader);

@@ -46,6 +46,23 @@ try
 
     // Add services to the container.
     builder.Services.AddControllersWithViews();
+    builder.Services.AddAntiforgery(options =>
+    {
+        options.Cookie.Name = "sso_antiforgery";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.HeaderName = "X-CSRF-TOKEN";
+
+        var requireSecureCookie = builder.Configuration.GetValue<bool?>("Security:RequireSecureCookie");
+        options.Cookie.SecurePolicy = requireSecureCookie switch
+        {
+            true => CookieSecurePolicy.Always,
+            false => CookieSecurePolicy.SameAsRequest,
+            null => builder.Environment.IsDevelopment()
+                ? CookieSecurePolicy.SameAsRequest
+                : CookieSecurePolicy.Always
+        };
+    });
 
     // 配置 Data Protection 金鑰存放與選擇性憑證靜態加密
     var configuredKeyDir = builder.Configuration["DataProtection:KeyDirectory"];

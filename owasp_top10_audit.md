@@ -10,7 +10,7 @@
 
 | 類別 | 判定 | 風險等級 | 核心問題摘要 |
 | :--- | :---: | :---: | :--- |
-| **A01:2021** 權限控制失效 (Broken Access Control) | ❌ 未通過 | **Critical** | `X-Forwarded-For` 未驗證即信任並用於繞過驗證與保護管理 API、`BypassIP` 子字串比對、繞過路徑未清除 `X-User-Info`、Open Redirect、缺少 CSRF 防護 |
+| **A01:2021** 權限控制失效 (Broken Access Control) | ⚠️ 部分修復 | **Critical（尚餘 IP 信任鏈、X-User-Info 與路徑白名單）** | Open Redirect 與 Anti-CSRF 已修復並通過驗證；尚餘 `X-Forwarded-For` 未驗證即信任、`BypassIP` 子字串比對、`MgrController` 強驗證、繞過路徑未清除 `X-User-Info` 與路徑白名單正規化 |
 | **A02:2021** 加密機制失效 (Cryptographic Failures) | ⚠️ 程式層已修復 | **Low（部署層待補 TLS）** | 程式碼與設定檔硬編碼機密、明文 DataProtection XML、JWE GCM AAD／HKDF／`kid`、Cookie `Secure` 與 `ForwardedHeaders`/HSTS 皆已修復並通過驗證；尚餘正式部署層 TLS（MSSQL `TrustServerCertificate=False`、Redis `ssl=true`、F5/Nginx HTTPS 與 DataProtection X.509 憑證） |
 | **A03:2021** 注入攻擊 (Injection) | ⚠️ 部分風險 | **Medium** | SQL 參數化查詢本身良好，但 `SecurityFilterMiddleware` 漏檢 JSON Body、黑名單 Regex 無 Timeout 具 ReDoS 風險、未過濾換行字元具 Log Injection 風險 |
 | **A04:2021** 不安全設計 (Insecure Design) | ⚠️ 部分修復 | **High（尚餘限流與身分來源）** | 伺服器端一次性 PNG 圖形驗證碼（`RandomNumberGenerator` + Redis `GETDEL` + 雜湊儲存）已修復並通過驗證；尚餘全站 Rate Limiting / 帳號鎖定、`LoginService` 固定模擬使用者資料與管理端／效能設計項目 |
@@ -25,7 +25,7 @@
 
 ## 逐項詳細發現與修復建議
 
-### A01:2021 – Broken Access Control（Critical）
+### A01:2021 – Broken Access Control（⚠️ 部分修復｜Open Redirect 與 Anti-CSRF 已修復，尚餘 IP 信任鏈、X-User-Info 與路徑白名單）
 
 1. **未驗證信任代理即讀取 `X-Forwarded-For` / `X-Real-IP`，導致整站與管理 API 可被繞過**
    - **位置**：[HttpUtil.cs](file:///Users/davidho/workspace/ssoproxy/gd/Util/HttpUtil.cs#L17-L40)、[f5-ltm.conf](file:///Users/davidho/workspace/ssoproxy/f5-config/f5-ltm.conf#L23-L32)、[GlobalDefenseMiddleware.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Middleware/GlobalDefenseMiddleware.cs#L69-L77)、[BypassIpFilter.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Filters/BypassIpFilter.cs#L25-L33)、[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L15)
@@ -52,15 +52,15 @@
      - `^/*/health$` 與 `^/*/public/.*$` 在正則中 `/*` 代表「零或多個 `/`」，並非萬用路徑段，與註解意圖不符。
    - **修復建議**：先拒絕含 `..` / `%2e` / `%2f` 等異常路徑段的請求，將白名單改為精確路由前綴或嚴格路徑模式，避免以全域副檔名規則放行所有後端路由。
 
-4. **Open Redirect（開放重導向）**
-   - **位置**：[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L99-L118)
-   - **成因**：`NormalizeReturnUrl()` 僅排除 `http://` 與 `https://`，但允許以 `//` 或 `/\` 開頭的 protocol-relative URL，登入或登出後可能將使用者導向外部惡意網域。
-   - **修復建議**：直接使用 ASP.NET Core 內建 `Url.IsLocalUrl(returnUrl)` 進行驗證，不符時一律退回 `"/"`。
+4. **✅ 已修復 — Open Redirect（開放重導向）**
+   - **位置**：[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L157-L185)、[A01OpenRedirectAndCsrfTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/A01OpenRedirectAndCsrfTests.cs)
+   - **修復結果**：`NormalizeReturnUrl` 已改為嚴格檢核本機相對路徑（拒絕控制字元、反斜線 `\`、`//`、`/\` 及非 `/` 開頭字串，並整合 `Url.IsLocalUrl`），不符時一律退回 `"/"`；`SubmitSsoLogin` 亦統一傳遞正規化後的 `safeReturnUrl`。
 
-5. **登入／登出表單缺少 Anti-CSRF 防護**
-   - **位置**：[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L46-L47)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L146-L147)、[SsoLogin.cshtml](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L21)
-   - **成因**：POST 表單與對應 Action 未加上 `@Html.AntiForgeryToken()` 與 `[ValidateAntiForgeryToken]`，易受 Login / Logout CSRF 影響。
-   - **修復建議**：於 MVC POST Action 加上 `[ValidateAntiForgeryToken]` 並於表單加入 Anti-Forgery Token；針對 Cookie 驗證的 API 端點驗證 `Origin` / `Referer` 或要求自訂標頭。
+5. **✅ 已修復 — 登入／登出表單與 Cookie API 缺少 Anti-CSRF 防護**
+   - **位置**：[Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L48-L65)、[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L93-L238)、[SsoLogin.cshtml](file:///e:/workstation/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L22-L23)、[CookieCsrfValidator.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/CookieCsrfValidator.cs)、[AuthController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/AuthController.cs#L90-L120)、[A01OpenRedirectAndCsrfTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/A01OpenRedirectAndCsrfTests.cs)
+   - **修復結果**：
+     - [Program.cs](file:///e:/workstation/ssoproxy/ssoproxy/Program.cs#L48-L65) 已顯式配置 Antiforgery Cookie（`sso_antiforgery`、`HttpOnly`、`SameSite=Lax`、正式環境強制 `Secure`）；[SsoLogin.cshtml](file:///e:/workstation/ssoproxy/ssoproxy/Views/Home/SsoLogin.cshtml#L22-L23) 加上 `@Html.AntiForgeryToken()`，且 [HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L94) `SubmitSsoLogin` 與 `Logout` 皆加上 `[ValidateAntiForgeryToken]`。
+     - [AuthController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/AuthController.cs#L90-L120) `POST /api/Auth/logout` 於以 `sso_token` Cookie 驗證時，透過 [CookieCsrfValidator.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/CookieCsrfValidator.cs) 嚴格驗證 `Sec-Fetch-Site` 與同源 `Origin` / `Referer`（不符回傳 403 且不撤銷 Token），同時維持 `Authorization: Bearer` 原生 App 呼叫相容。
 
 ---
 

@@ -91,10 +91,12 @@ public class HomeController : Controller
 
 
     [HttpPost("/Login/SubmitSsoLogin")]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> SubmitSsoLogin(string username, string password, string? captchaId, string? captchaInput, string? returnUrl)
     {
         Profiler profiler = new Profiler();
-        _logger.Trace(profiler.StartLog("Processing SSO login request. username={Username}, returnUrl={ReturnUrl}"), username, returnUrl);
+        var safeReturnUrl = NormalizeReturnUrl(returnUrl);
+        _logger.Trace(profiler.StartLog("Processing SSO login request. username={Username}, returnUrl={ReturnUrl}"), username, safeReturnUrl);
         // 1. 伺服器端一次性圖形驗證碼校驗
         bool isCaptchaValid;
         try
@@ -105,14 +107,14 @@ public class HomeController : Controller
         {
             _logger.Error(ex, profiler.StopLog("[SSO_LOGIN_CAPTCHA_UNAVAILABLE] CAPTCHA validation unavailable for user {Username}."), username);
             TempData["ErrorMessage"] = "驗證碼服務暫時無法使用，請稍後再試！";
-            return RedirectToAction("SsoLogin", new { returnUrl });
+            return RedirectToAction("SsoLogin", new { returnUrl = safeReturnUrl });
         }
 
         if (!isCaptchaValid)
         {
             TempData["ErrorMessage"] = "圖形驗證碼錯誤或已過期，請重新輸入！";
             _logger.Info(profiler.StopLog("[SSO_LOGIN_CAPTCHA_ERROR] CAPTCHA validation failed for user {Username}."), username);
-            return RedirectToAction("SsoLogin", new { returnUrl });
+            return RedirectToAction("SsoLogin", new { returnUrl = safeReturnUrl });
         }
 
         // 2. 使用 LoginService 進行帳號密碼驗證與 token 產生
@@ -125,13 +127,13 @@ public class HomeController : Controller
         {
             _logger.Warn(profiler.StopLog("[SSO_LOGIN_FAILURE] User {Username} login failed: {ErrorMessage}"), username, gdEx.Message);
             TempData["ErrorMessage"] = gdEx.Message;
-            return RedirectToAction("SsoLogin", new { returnUrl });
+            return RedirectToAction("SsoLogin", new { returnUrl = safeReturnUrl });
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "[SSO_LOGIN_EXCEPTION] An error occurred during SSO login for user {Username}: {ErrorMessage}", username, ex.Message);
             TempData["ErrorMessage"] = "登入過程中發生錯誤，請稍後再試！";
-            return RedirectToAction("SsoLogin", new { returnUrl });
+            return RedirectToAction("SsoLogin", new { returnUrl = safeReturnUrl });
         }
 
         if (result.Success)
@@ -145,34 +147,43 @@ public class HomeController : Controller
                 Path = "/",
                 Domain = GetCookieDomain()
             });
-            var targetUrl = NormalizeReturnUrl(returnUrl);
-            _logger.Info(profiler.StopLog("[SSO_LOGIN_SUCCESS] User {Username} logged in successfully; target URL: {TargetUrl}"), username, targetUrl);
-            return Redirect(targetUrl);
+            _logger.Info(profiler.StopLog("[SSO_LOGIN_SUCCESS] User {Username} logged in successfully; target URL: {TargetUrl}"), username, safeReturnUrl);
+            return Redirect(safeReturnUrl);
         }
         _logger.Warn(profiler.StopLog("[SSO_LOGIN_FAILURE] User {Username} login failed: {ErrorMessage}"), username, result.ErrorMessage);
         TempData["ErrorMessage"] = result.ErrorMessage ?? "帳號或密碼錯誤！";
-        return RedirectToAction("SsoLogin", new { returnUrl });
+        return RedirectToAction("SsoLogin", new { returnUrl = safeReturnUrl });
     }
 
-    private static string NormalizeReturnUrl(string? returnUrl)
+    internal string NormalizeReturnUrl(string? returnUrl)
     {
         if (string.IsNullOrWhiteSpace(returnUrl))
         {
             return "/";
         }
 
-        if (returnUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            returnUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        var candidate = returnUrl.Trim();
+        if (candidate.Any(char.IsControl) || candidate.Contains('\\'))
         {
             return "/";
         }
 
-        if (!returnUrl.StartsWith("/", StringComparison.Ordinal))
+        if (!candidate.StartsWith('/'))
         {
-            return $"/{returnUrl}";
+            return "/";
         }
 
-        return returnUrl;
+        if (candidate.Length > 1 && (candidate[1] == '/' || candidate[1] == '\\'))
+        {
+            return "/";
+        }
+
+        if (Url is not null && !Url.IsLocalUrl(candidate))
+        {
+            return "/";
+        }
+
+        return candidate;
     }
 
     private string? GetCookieDomain()
@@ -213,6 +224,7 @@ public class HomeController : Controller
     /// </summary>
     /// <param name="returnUrl"></param>
     [HttpPost("Logout")]
+    [ValidateAntiForgeryToken]
     public void Logout(string? returnUrl)
     {
         var ssoToken = Request.Cookies["sso_token"];

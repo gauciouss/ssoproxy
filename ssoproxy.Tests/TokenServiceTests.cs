@@ -27,6 +27,10 @@ public class TokenServiceTests
             .Build();
     }
 
+    /// <summary>
+    /// 測試 `TokenService` 的建構子，當 JWE Secret 缺失時，是否能拋出 `InvalidOperationException`。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public void Constructor_WhenJweSecretMissing_ThrowsInvalidOperationException()
     {
@@ -40,6 +44,10 @@ public class TokenServiceTests
         Assert.Throws<InvalidOperationException>(() => new TokenService(new InMemoryRedisDatabase(), config));
     }
 
+    /// <summary>
+    /// 測試 `TokenService` 的建構子，當 JWE Secret 長度小於 32 bytes 時，是否能拋出 `InvalidOperationException`。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public void Constructor_WhenJweSecretShorterThan32Bytes_ThrowsInvalidOperationException()
     {
@@ -48,6 +56,10 @@ public class TokenServiceTests
         Assert.Throws<InvalidOperationException>(() => new TokenService(new InMemoryRedisDatabase(), config));
     }
 
+    /// <summary>
+    /// 測試 `TokenService` 的建構子，當 JWE Secret 是有效的 Base64 編碼時，是否能成功產生並驗證 Token。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public void Constructor_WhenJweSecretIsValidBase64_GeneratesAndValidatesToken()
     {
@@ -61,6 +73,10 @@ public class TokenServiceTests
         Assert.True(tokenService.CheckJWEToken(token));
     }
 
+    /// <summary>
+    /// 測試 `TokenService.CheckJWEToken` 方法，當 JWE Protected Header 被竄改時，是否能正確返回 `false`。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public void CheckJWEToken_WhenProtectedHeaderIsTampered_ReturnsFalseDueToGcmAad()
     {
@@ -80,6 +96,9 @@ public class TokenServiceTests
         Assert.False(tokenService.CheckJWEToken(tamperedToken));
     }
 
+    /// <summary>
+    /// 測試 `TokenService.CheckJWEToken` 方法，當 Key ID 不匹配時，是否能正確返回 `false`。
+    /// </summary>
     [Fact]
     public void CheckJWEToken_WhenKeyIdMismatch_ReturnsFalse()
     {
@@ -92,6 +111,9 @@ public class TokenServiceTests
         Assert.False(verifier.CheckJWEToken(token));
     }
 
+    /// <summary>
+    /// 測試 `TokenService.GenerateJweToken` 方法，是否能正確生成 JWE Token。
+    /// </summary>
     [Fact]
     public void GenerateJweToken_ShouldBeAcceptedByCheckJWEToken()
     {
@@ -102,6 +124,10 @@ public class TokenServiceTests
         Assert.True(tokenService.CheckJWEToken(token));
     }
 
+    /// <summary>
+    /// 測試 `TokenService.GetOnlineIdnosAsync` 方法，當預設頁面大小為 100 時，是否能正確分頁並返回所有有效 IDNO。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public async Task GetOnlineIdnosAsync_DefaultPageSize100_PaginatesAllActiveIdnos()
     {
@@ -129,6 +155,10 @@ public class TokenServiceTests
         Assert.Equal(5, page2.Items.Count);
     }
 
+    /// <summary>
+    /// 測試 `GetOnlineIdnosAsync` 方法，當提供 `idnoKeyword` 時，是否能正確過濾出符合條件的用戶。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public async Task GetOnlineIdnosAsync_WithIdnoKeyword_FiltersCaseInsensitively()
     {
@@ -148,6 +178,10 @@ public class TokenServiceTests
         Assert.Equal(1, filtered.Items[0].ActiveTokenCount);
     }
 
+    /// <summary>
+    /// 測試 `RevokeTokensByIdnoAsync` 方法，當提供 `idno` 時，是否能正確移除該用戶的所有 Token。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public async Task RevokeTokensByIdnoAsync_RemovesAllTokensAndInvalidatesValidation()
     {
@@ -181,6 +215,12 @@ public class TokenServiceTests
         Assert.Equal("B222222222", online.Items[0].Idno);
     }
 
+    /// <summary>
+    /// 測試 `RemoveTokenAsync` 方法，當提供 `token` 時，是否能正確移除該 Token。
+    /// </summary>
+    /// <returns></returns>
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public async Task RemoveTokenAsync_UpdatesIndexAndRemovesIdnoOnlyWhenLastTokenRemoved()
     {
@@ -207,6 +247,10 @@ public class TokenServiceTests
         Assert.Empty(afterSecond.Items);
     }
 
+    /// <summary>
+    /// 測試 `GetOnlineIdnosAsync` 方法，當 Redis 中的 Token 綁定的過期時間到達時，是否能自動移除該 Token。
+    /// </summary>
+    /// <returns></returns>
     [Fact]
     public async Task GetOnlineIdnosAsync_PrunesExpiredEntriesAutomatically()
     {
@@ -228,6 +272,15 @@ public class TokenServiceTests
         Assert.Equal("D444444444", online.Items[0].Idno);
     }
 
+    /// <summary>
+    /// 測試 `AddTokenAsync` 方法，當 Redis 中已經存在相同 IDNO 的 Token 時，是否能正確更新該 Token。
+    /// </summary>
+    /// <returns></returns>
+    [Fact]
+    public async Task AddTokenAsync_UpdatesExistingToken()
+    {
+        var redis = new InMemoryRedisDatabase();
+        var tokenService = new TokenService(redis, BuildTestConfiguration());
     private sealed class InMemoryRedisDatabase : IRedisDatabase
     {
         private readonly Dictionary<string, (string Value, DateTimeOffset? ExpiresAtUtc)> _strings = new(StringComparer.Ordinal);
