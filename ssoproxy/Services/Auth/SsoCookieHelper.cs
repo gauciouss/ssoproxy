@@ -8,6 +8,13 @@ internal static class SsoCookieHelper
     public const string DefaultCookieName = "sso_token";
     public const string HostPrefixCookieName = "__Host-sso_token";
 
+    /// <summary>
+    /// 判斷是否使用 Secure Cookie
+    /// </summary>
+    /// <param name="configuration"></param>
+    /// <param name="request"></param>
+    /// <param name="environment"></param>
+    /// <returns></returns>
     public static bool ShouldUseSecureCookie(
         IConfiguration? configuration,
         HttpRequest request,
@@ -22,6 +29,12 @@ internal static class SsoCookieHelper
         return request.IsHttps || (environment is not null && !environment.IsDevelopment());
     }
 
+    /// <summary>
+    /// 取得 CookieDomain
+    /// </summary>
+    /// <param name="configuration"></param>
+    /// <param name="request"></param>
+    /// <returns></returns>
     public static string? GetCookieDomain(IConfiguration? configuration, HttpRequest request)
     {
         var configuredDomain = configuration?["SsoCookieDomain"]?.Trim();
@@ -48,6 +61,13 @@ internal static class SsoCookieHelper
             : null;
     }
 
+    /// <summary>
+    /// 取得 CookieName
+    /// </summary>
+    /// <param name="configuration"></param>
+    /// <param name="request"></param>
+    /// <param name="environment"></param>
+    /// <returns></returns>
     public static string GetCookieName(
         IConfiguration? configuration,
         HttpRequest request,
@@ -64,6 +84,12 @@ internal static class SsoCookieHelper
         return DefaultCookieName;
     }
 
+    /// <summary>
+    /// 嘗試取得 SSO Token Cookie
+    /// </summary>
+    /// <param name="request"></param>
+    /// <param name="token"></param>
+    /// <returns></returns>
     public static bool TryGetSsoTokenCookie(HttpRequest request, out string? token)
     {
         if (request.Cookies.TryGetValue(HostPrefixCookieName, out var hostPrefixedToken) &&
@@ -84,6 +110,15 @@ internal static class SsoCookieHelper
         return false;
     }
 
+    /// <summary>
+    /// 將 Token 設定到 Cookie 中
+    /// </summary>
+    /// <param name="response"></param>
+    /// <param name="request"></param>
+    /// <param name="configuration"></param>
+    /// <param name="environment"></param>
+    /// <param name="token"></param>
+    /// <param name="expiresInMinutes"></param>
     public static void AppendAuthCookie(
         HttpResponse response,
         HttpRequest request,
@@ -109,6 +144,13 @@ internal static class SsoCookieHelper
         });
     }
 
+    /// <summary>
+    /// 刪除 Auth Cookie
+    /// </summary>
+    /// <param name="response"></param>
+    /// <param name="request"></param>
+    /// <param name="configuration"></param>
+    /// <param name="environment"></param>
     public static void DeleteAuthCookie(
         HttpResponse response,
         HttpRequest request,

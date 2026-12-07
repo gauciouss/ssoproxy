@@ -24,15 +24,31 @@ public class TokenService : ITokenService
     ///  Redis 中 idno 所對應的 key prefix，後面會接上 idno
     /// </summary>
     public const string IdnoTokensRedisKeyPrefix = "ssoproxy:tokens:idno:";
+
+    /// <summary>
+    /// Redis 中 token 所對應的 key prefix，後面會接上 token
+    /// </summary>
     public const string TokenRedisKeyPrefix = "ssoproxy:token:";
+
+    /// <summary>
+    /// Redis 中 token 元數據所對應的 key prefix，後面會接上 token
+    /// </summary>
     public const string TokenMetaRedisKeyPrefix = "ssoproxy:token:meta:";
     private const int DefaultPageSize = 100;
     private const int MaxPageSize = 200;
     private const int MinimumSecretBytes = 32;
     private const int TokenIdHexLength = 64;
+
+    /// <summary>
+    /// HKDF Info 定值
+    /// </summary>
     private const string HkdfInfoContext = "ssoproxy-jwe-a256gcm-v1";
 
     private readonly IRedisDatabase _redisDb;
+
+    /// <summary>
+    /// token 過期時間(
+    /// </summary>
     private readonly int _tokenExpiryMinutes = 30;
     private readonly byte[] _jweKey;
     private readonly string? _jweKeyId;
@@ -57,6 +73,11 @@ public class TokenService : ITokenService
         _jweKeyId = Util.IsEmpty(configuredKeyId) ? null : configuredKeyId!.Trim();
     }
 
+    /// <summary>
+    /// 驗證 token 有效性
+    /// </summary>
+    /// <param name="authHeader"></param>
+    /// <returns></returns>
     public async Task<string?> ValidateTokenAsync(string? authHeader)
     {
         var profiler = new Profiler(nameof(TokenService));
@@ -106,6 +127,14 @@ public class TokenService : ITokenService
         }
     }
 
+
+    /// <summary>
+    /// 新增 token 到 redis
+    /// </summary>
+    /// <param name="token"></param>
+    /// <param name="userJson"></param>
+    /// <param name="expiry"></param>
+    /// <returns></returns>
     public async Task AddTokenAsync(string token, string userJson, TimeSpan? expiry = null)
     {
         var profiler = new Profiler(nameof(TokenService));
