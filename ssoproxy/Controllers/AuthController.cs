@@ -20,12 +20,18 @@ public class AuthController : ControllerBase
     private readonly ITokenService _tokenService;
     private readonly ILoginService _loginService;
     private readonly IConfiguration? _configuration;
+    private readonly IWebHostEnvironment? _environment;
 
-    public AuthController(ITokenService tokenService, ILoginService loginService, IConfiguration? configuration = null)
+    public AuthController(
+        ITokenService tokenService,
+        ILoginService loginService,
+        IConfiguration? configuration = null,
+        IWebHostEnvironment? environment = null)
     {
         _tokenService = tokenService;
         _loginService = loginService;
         _configuration = configuration;
+        _environment = environment;
     }
 
     /// <summary>
@@ -89,9 +95,8 @@ public class AuthController : ControllerBase
         try
         {
             var authHeader = Request.Headers.Authorization.FirstOrDefault();
-            var isCookieAuthenticated = string.IsNullOrWhiteSpace(authHeader) &&
-                                        Request.Cookies.TryGetValue("sso_token", out var cookieToken) &&
-                                        !string.IsNullOrWhiteSpace(cookieToken);
+            var hasCookieToken = SsoCookieHelper.TryGetSsoTokenCookie(Request, out var cookieToken);
+            var isCookieAuthenticated = string.IsNullOrWhiteSpace(authHeader) && hasCookieToken;
 
             if (isCookieAuthenticated)
             {
@@ -107,7 +112,7 @@ public class AuthController : ControllerBase
                         execTime: profiler.ExecutionTime);
                 }
 
-                authHeader = $"Bearer {Request.Cookies["sso_token"]}";
+                authHeader = $"Bearer {cookieToken}";
             }
 
             _logger.Info(profiler.StartLog("Logging out user. AuthHeader: {AuthHeader}"), authHeader);
@@ -124,6 +129,7 @@ public class AuthController : ControllerBase
 
             string token = authHeader.Replace("Bearer ", "", StringComparison.OrdinalIgnoreCase).Trim();
             await _tokenService.RemoveTokenAsync(token);
+            SsoCookieHelper.DeleteAuthCookie(Response, Request, _configuration, _environment);
 
             _logger.Info(profiler.StopLog("User logged out successfully. Token: {Token}"), token);
             return new ResponseEntity(
@@ -155,7 +161,7 @@ public class AuthController : ControllerBase
         // 1. 從 Authorization Header 或 Cookie 中取得 Token
         // 2. 驗證 Token 是否有效，並取得對應的使用者資訊
         var authHeader = Request.Headers.Authorization.FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(authHeader) && Request.Cookies.TryGetValue("sso_token", out var cookieToken))
+        if (string.IsNullOrWhiteSpace(authHeader) && SsoCookieHelper.TryGetSsoTokenCookie(Request, out var cookieToken))
         {
             authHeader = $"Bearer {cookieToken}";
         }

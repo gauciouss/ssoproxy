@@ -321,7 +321,7 @@
                         <td class="small">${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(tokenItem.expiresAtUtc))}</td>
                         <td class="small">${window.mgrUtils.escapeHtml(formatRemainingSeconds(tokenItem.remainingSeconds))}</td>
                         <td class="text-center">
-                            <button type="button" class="btn btn-outline-danger btn-sm js-revoke-single-btn" data-token="${window.mgrUtils.escapeHtml(tokenItem.token)}">
+                            <button type="button" class="btn btn-outline-danger btn-sm js-revoke-single-btn" data-token-id="${window.mgrUtils.escapeHtml(tokenItem.tokenId)}">
                                 強制過期
                             </button>
                         </td>
@@ -330,14 +330,14 @@
 
                 detailModalTableBodyEl.querySelectorAll('.js-revoke-single-btn').forEach(btn => {
                     btn.addEventListener('click', async () => {
-                        const tokenValue = btn.getAttribute('data-token');
-                        if (!tokenValue) {
+                        const tokenIdValue = btn.getAttribute('data-token-id');
+                        if (!tokenIdValue) {
                             return;
                         }
 
                         btn.disabled = true;
                         setDetailStatus('正在強制過期該筆 Token...', '');
-                        const res = await window.mgrUtils.callJsonApi('/api/tokens/revoke-token', 'POST', { token: tokenValue });
+                        const res = await window.mgrUtils.callJsonApi('/api/tokens/revoke-token', 'POST', { tokenId: tokenIdValue });
                         if (!res.ok) {
                             btn.disabled = false;
                             setDetailStatus(res.message || '撤銷單筆 Token 失敗。', 'error');

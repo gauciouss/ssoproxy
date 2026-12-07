@@ -37,7 +37,8 @@ services:
       DataProtection__KeyDirectory: /app/dp-keys
       Security__RequireSecureCookie: ${REQUIRE_SECURE_COOKIE:-false}
       Security__EnableHttpsEnforcement: ${ENABLE_HTTPS_ENFORCEMENT:-false}
-      SsoCookieDomain: .gd.com
+      Security__UseHostPrefixCookie: ${USE_HOST_PREFIX_COOKIE:-false}
+      SsoCookieDomain: ${SSO_COOKIE_DOMAIN:-}
       Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
       Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'
@@ -82,7 +83,8 @@ services:
       DataProtection__KeyDirectory: /app/dp-keys
       Security__RequireSecureCookie: ${REQUIRE_SECURE_COOKIE:-false}
       Security__EnableHttpsEnforcement: ${ENABLE_HTTPS_ENFORCEMENT:-false}
-      SsoCookieDomain: .gd.com
+      Security__UseHostPrefixCookie: ${USE_HOST_PREFIX_COOKIE:-false}
+      SsoCookieDomain: ${SSO_COOKIE_DOMAIN:-}
       Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
       Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'

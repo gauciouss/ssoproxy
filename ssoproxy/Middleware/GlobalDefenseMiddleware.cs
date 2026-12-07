@@ -79,8 +79,7 @@ namespace ssoproxy.Middleware
 
                 var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
                 if (Util.IsEmpty(authHeader) &&
-                    context.Request.Cookies.TryGetValue("sso_token", out var cookieToken) &&
-                    !Util.IsEmpty(cookieToken))
+                    SsoCookieHelper.TryGetSsoTokenCookie(context.Request, out var cookieToken))
                 {
                     authHeader = $"Bearer {cookieToken}";
                 }

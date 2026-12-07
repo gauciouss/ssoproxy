@@ -138,15 +138,13 @@ public class HomeController : Controller
 
         if (result.Success)
         {
-            Response.Cookies.Append("sso_token", result.Token!, new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = ShouldUseSecureCookie(),
-                SameSite = SameSiteMode.Lax,
-                Expires = DateTimeOffset.UtcNow.AddMinutes(result.ExpiresInMinutes),
-                Path = "/",
-                Domain = GetCookieDomain()
-            });
+            SsoCookieHelper.AppendAuthCookie(
+                Response,
+                Request,
+                _configuration,
+                _environment,
+                result.Token!,
+                result.ExpiresInMinutes);
             _logger.Info(profiler.StopLog("[SSO_LOGIN_SUCCESS] User {Username} logged in successfully; target URL: {TargetUrl}"), username, safeReturnUrl);
             return Redirect(safeReturnUrl);
         }
@@ -186,33 +184,6 @@ public class HomeController : Controller
         return candidate;
     }
 
-    private string? GetCookieDomain()
-    {
-        var configuredDomain = _configuration["SsoCookieDomain"]?.Trim();
-        if (string.IsNullOrWhiteSpace(configuredDomain))
-        {
-            return null;
-        }
-
-        var domain = configuredDomain.TrimStart('.');
-        var host = Request.Host.Host;
-        return host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
-               host.EndsWith($".{domain}", StringComparison.OrdinalIgnoreCase)
-            ? configuredDomain
-            : null;
-    }
-
-    private bool ShouldUseSecureCookie()
-    {
-        var configured = _configuration.GetValue<bool?>("Security:RequireSecureCookie");
-        if (configured.HasValue)
-        {
-            return configured.Value;
-        }
-
-        return Request.IsHttps || !_environment.IsDevelopment();
-    }
-
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {
@@ -227,21 +198,13 @@ public class HomeController : Controller
     [ValidateAntiForgeryToken]
     public void Logout(string? returnUrl)
     {
-        var ssoToken = Request.Cookies["sso_token"];
-        if (!Util.IsEmpty(ssoToken))
+        if (SsoCookieHelper.TryGetSsoTokenCookie(Request, out var ssoToken))
         {
             _logger.Info("[SSO_LOGOUT] Logging out user.");
             // 1. 從 Redis 中移除 Token
             _tokenService.RemoveTokenAsync(ssoToken!).GetAwaiter().GetResult();
             // 2. 從 Cookie 中刪除 Token
-            Response.Cookies.Delete("sso_token", new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = ShouldUseSecureCookie(),
-                SameSite = SameSiteMode.Lax,
-                Path = "/",
-                Domain = GetCookieDomain()
-            });
+            SsoCookieHelper.DeleteAuthCookie(Response, Request, _configuration, _environment);
         }
         var targetUrl = NormalizeReturnUrl(returnUrl);
         _logger.Info("[SSO_LOGOUT] User logged out successfully; redirecting to: {TargetUrl}", targetUrl);

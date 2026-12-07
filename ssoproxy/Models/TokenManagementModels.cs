@@ -30,7 +30,7 @@ public sealed class OnlineIdnoSummary
 
 public sealed class ActiveTokenDetail
 {
-    public string Token { get; set; } = string.Empty;
+    public string TokenId { get; set; } = string.Empty;
 
     public string MaskedToken { get; set; } = string.Empty;
 
@@ -48,7 +48,9 @@ public sealed class RevokeIdnoRequest
 
 public sealed class RevokeTokenRequest
 {
-    public string Token { get; set; } = string.Empty;
+    public string TokenId { get; set; } = string.Empty;
+
+    public string? Token { get; set; }
 }
 
 public sealed class RevokeIdnoTokensResult

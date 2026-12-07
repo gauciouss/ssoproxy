@@ -102,14 +102,18 @@ public class TokenApiController : ControllerBase
 
         try
         {
-            if (request is null || Util.IsEmpty(request.Token))
+            var targetTokenOrId = !Util.IsEmpty(request?.TokenId)
+                ? request!.TokenId
+                : request?.Token;
+
+            if (request is null || Util.IsEmpty(targetTokenOrId))
             {
-                var badResult = new { message = "請提供要強制過期的 Token。" };
+                var badResult = new { message = "請提供要強制過期的 TokenId。" };
                 _logger.Warn(profiler.StopLog("Input: {@Input}, Output: BadRequest({@Output})"), inputParams, badResult);
                 return BadRequest(badResult);
             }
 
-            var result = await _tokenManagerService.RevokeTokenAsync(request.Token, ct);
+            var result = await _tokenManagerService.RevokeTokenAsync(targetTokenOrId!, ct);
             var payload = new
             {
                 success = true,

@@ -248,7 +248,11 @@ public class MgrController : ControllerBase
 
         try
         {
-            if (request is null || Util.IsEmpty(request.Token))
+            var targetTokenOrId = !Util.IsEmpty(request?.TokenId)
+                ? request!.TokenId
+                : request?.Token;
+
+            if (request is null || Util.IsEmpty(targetTokenOrId))
             {
                 profiler.Stop();
                 var invalidResponse = new ResponseEntity(null, GDExCode.InvalidInput, profiler.ExecutionTime);
@@ -256,7 +260,7 @@ public class MgrController : ControllerBase
                 return invalidResponse;
             }
 
-            var result = await _tokenService.RevokeSingleTokenAsync(request.Token);
+            var result = await _tokenService.RevokeSingleTokenAsync(targetTokenOrId!);
             profiler.Stop();
             var response = new ResponseEntity(result, GDExCode.Success, profiler.ExecutionTime);
             _logger.Info(profiler.StopLog("Revoked single token. Input: {@Input}, Output: {@Output}"), inputParams, response);

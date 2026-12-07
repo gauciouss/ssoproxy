@@ -16,7 +16,7 @@
 | **A04:2021** 不安全設計 (Insecure Design) | ⚠️ 部分修復 | **High（尚餘限流與身分來源）** | 伺服器端一次性 PNG 圖形驗證碼（`RandomNumberGenerator` + Redis `GETDEL` + 雜湊儲存）已修復並通過驗證；尚餘全站 Rate Limiting / 帳號鎖定、`LoginService` 固定模擬使用者資料與管理端／效能設計項目 |
 | **A05:2021** 安全設定缺陷 (Security Misconfiguration) | ✅ 已修復 | **Low** | `AllowedHosts` 白名單化、補齊安全標頭（區分本機無 `unsafe-inline` 之嚴格 CSP 與 YARP 代理 `ProxyContentSecurityPolicy`）、顯式 `UseStaticFiles` 優先順序、移除伺服器指紋與 `ex.Message`/`Development` 提示外洩、容器改用 `USER $APP_UID` + 非特權埠 `8080` + Named Volume `ssoproxy-dp-keys`、預設環境收斂為 `Production` |
 | **A06:2021** 危險或過舊的元件 (Vulnerable & Outdated Components) | ✅ 已修復 | **Low** | Bootstrap 已升級至 `5.3.9`（修補 CVE-2024-6484 / CVE-2024-6531）、jQuery 升級至 `3.7.1`；NuGet 套件全面升級（`Yarp.ReverseProxy 2.3.0`、`StackExchange.Redis 3.5.0`、`Microsoft.Data.SqlClient 8.0.0`、`NLog.Web.AspNetCore 6.3.0` / `NLog.Extensions.Logging 6.3.0`、`gd` `NLog 6.2.2`），`dotnet list package --vulnerable` 零已知漏洞 |
-| **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ❌ 未通過 | **Critical** | 硬編碼弱密碼且明文比對、無暴力破解防護、`/api/Mgr/tokens` 回傳未遮罩完整活體 Token、`/api/Auth/logout` 未清除 Cookie |
+| **A07:2021** 認證與驗證機制失效 (Identification & Auth Failures) | ⚠️ 部分修復 | **Critical（尚餘硬編碼弱帳密與暴力破解鎖定）** | 管理端 `/api/Mgr/tokens` 已改用不可逆 `TokenId` 並同步更新 `ssoproxymgr`、`POST /api/Auth/logout` 已清除 Cookie 並預設 Host-Only Scope；尚餘硬編碼弱密碼明文比對與暴力破解鎖定 |
 | **A08:2021** 軟體與資料完整性失效 (Software & Data Integrity Failures) | ❌ 未通過 | **High** | 外部 CDN CSS 未設 SRI（`integrity`）、Redis 反向代理設定快取缺乏簽章／完整性校驗 |
 | **A09:2021** 安全記錄與監控失效 (Security Logging & Monitoring Failures) | ❌ 未通過 | **Critical** | `nlog.config` 預設 `Trace` 等級，加上 Middleware 與 Service 記錄明文表單密碼、完整 `Authorization` 標頭、完整 JWE Token 與使用者個資 |
 | **A10:2021** 伺服器端請求偽造 (SSRF) | ❌ 未通過 | **High** | `/api/Mgr/publish` 未驗證 `destination.Address` 的協定、主機與網段，結合 A01 的 IP 繞過風險可將代理指向任意內部服務或中繼資料端點 |
@@ -181,22 +181,24 @@
 
 ---
 
-### A07:2021 – Identification and Authentication Failures（Critical）
+### A07:2021 – Identification and Authentication Failures（⚠️ 部分修復｜已修復活體 Token 暴露與 Cookie 登出／Scope，尚餘弱帳密與鎖定）
 
 1. **硬編碼弱帳密與明文密碼比對**
    - **位置**：[LoginService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/LoginService.cs#L29-L46)
    - **成因**：硬編碼帳號密碼（`Y789000130`/`0000`、`admin`/`admin123`），且以一般 `string.Equals` 比對明文密碼，缺乏雜湊與常數時間比對。
    - **修復建議**：移除所有硬編碼帳號，對接正式 IdP／AD／密碼雜湊儲存（Argon2id 或 PBKDF2），並以 `CryptographicOperations.FixedTimeEquals` 進行比對。
 
-2. **管理端 API 暴露所有線上使用者的完整活體 Token**
-   - **位置**：[TokenService.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Services/Auth/TokenService.cs#L420-L427)、[MgrController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/MgrController.cs#L158-L175)
-   - **成因**：`/api/Mgr/tokens` 回傳每個線上帳號的**完整原始 `Token`**（而不僅是 `MaskedToken` 或內部 Session ID）。一旦管理介面或 IP 白名單遭突破，攻擊者可直接竊取所有線上使用者的有效憑證進行會話劫持。
-   - **修復建議**：每筆 Token 在 Redis 改以不可逆雜湊（如 SHA-256 Token ID / `jti`）作為索引與撤銷識別碼，管理查詢 API 僅回傳 `jti` 與 `MaskedToken`，絕不回傳可用於冒充登入的原始 Bearer Token。
+2. **✅ 已修復 — 管理端 API 暴露所有線上使用者的完整活體 Token**
+   - **位置**：[TokenService.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/TokenService.cs)、[TokenManagementModels.cs](file:///e:/workstation/ssoproxy/ssoproxy/Models/TokenManagementModels.cs#L31-L54)、[MgrController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/MgrController.cs#L240-L265)、[TokenManagerService.cs](file:///e:/workstation/ssoproxy/ssoproxymgr/Services/TokenManagerService.cs#L162-L185)、[TokenApiController.cs](file:///e:/workstation/ssoproxy/ssoproxymgr/Controllers/TokenApiController.cs#L96-L120)、[Index.cshtml](file:///e:/workstation/ssoproxy/ssoproxymgr/Views/Token/Index.cshtml#L317-L345)、[A07AuthenticationHardeningTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/A07AuthenticationHardeningTests.cs)
+   - **修復結果**：
+     - Redis 主鍵與 `idno` 索引已全面改以不可逆 SHA-256 `TokenId`（`ssoproxy:token:{tokenId}` 與 `ssoproxy:token:meta:{tokenId}`）儲存；`GenerateJweToken` 亦加入唯一 `jti`。
+     - `ActiveTokenDetail` 已移除 `Token` 屬性，`/api/Mgr/tokens` 僅回傳 `tokenId` 與 `maskedToken`；`ssoproxymgr` 已同步改以 `tokenId` 進行單筆撤銷（後端亦向下相容原始 Token 撤銷）。
 
-3. **API 登出未清除瀏覽器 Cookie 與 Cookie Scope 過寬**
-   - **位置**：[AuthController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/AuthController.cs#L82-L116)、[HomeController.cs](file:///Users/davidho/workspace/ssoproxy/ssoproxy/Controllers/HomeController.cs#L88)、[docker-compose.yml](file:///Users/davidho/workspace/ssoproxy/docker-compose.yml#L36)
-   - **成因**：`POST /api/Auth/logout` 移除 Redis 後未呼叫 `Response.Cookies.Delete("sso_token", ...)`；且 `SsoCookieDomain` 設為 `.gd.com`，若同根網域下任一子網域受損即可存取該 Cookie。
-   - **修復建議**：於 `AuthController.Logout` 同步刪除 `sso_token` Cookie，並依最小權限原則縮小 Cookie 網域範圍（或改用 `__Host-` 前綴 Cookie 若無跨子網域需求）。
+3. **✅ 已修復 — API 登出未清除瀏覽器 Cookie 與 Cookie Scope 過寬**
+   - **位置**：[SsoCookieHelper.cs](file:///e:/workstation/ssoproxy/ssoproxy/Services/Auth/SsoCookieHelper.cs)、[AuthController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/AuthController.cs#L85-L165)、[HomeController.cs](file:///e:/workstation/ssoproxy/ssoproxy/Controllers/HomeController.cs#L139-L215)、[GlobalDefenseMiddleware.cs](file:///e:/workstation/ssoproxy/ssoproxy/Middleware/GlobalDefenseMiddleware.cs#L80-L85)、[docker-compose.yml](file:///e:/workstation/ssoproxy/docker-compose.yml#L38-L42)、[appsettings.json](file:///e:/workstation/ssoproxy/ssoproxy/appsettings.json#L9-L28)、[A07AuthenticationHardeningTests.cs](file:///e:/workstation/ssoproxy/ssoproxy.Tests/A07AuthenticationHardeningTests.cs)
+   - **修復結果**：
+     - 已抽離 `SsoCookieHelper`，讓 `POST /api/Auth/logout` 移除 Redis 後同步清除瀏覽器認證 Cookie。
+     - `SsoCookieDomain` 預設改為空值（Host-Only Cookie），拒絕過寬頂級網域（如 `.com`），並支援透過 `Security:UseHostPrefixCookie` 啟用 `__Host-sso_token` 前綴。
 
 ---
 
@@ -250,5 +252,5 @@
 | 優先級 | 修復項目 | 對應 OWASP |
 | :---: | :--- | :--- |
 | **P0（立即阻斷）** | 1. 修正 `HttpUtil.GetClientIp` 改用 `UseForwardedHeaders`（設定 `KnownProxies`）與精確 IP/CIDR 比對，並為 `MgrController` 加上強認證<br>2. 清除所有日誌中的明文密碼、Token、Cookie 與 `userInfo`，調整 `nlog.config` 層級<br>3. 在 `GlobalDefenseMiddleware` 入口無條件移除外部傳入的 `X-User-Info`<br>4. ~~移除寫死 JWE 金鑰、明文密碼與版本庫內的 DataProtection XML 金鑰~~ ✅（2026-11-30 已完成程式碼與 Git 退追蹤；仍須完成舊憑證輪替） | A01, A02, A07, A09 |
-| **P1（上線前必改）** | 1. ~~改寫為伺服器端一次性 CAPTCHA~~ ✅（2026-12-05 已完成）；仍須在登入／Token API 導入 Rate Limiting 與帳號鎖定<br>2. `/api/Mgr/tokens` 改以 `jti` 取代回傳原始活體 Token；`/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. ~~修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單／Cookie API Anti-CSRF（`[ValidateAntiForgeryToken]`）~~ ✅（2026-12-05 已完成）<br>4. ~~補齊 JWE AAD、Cookie `Secure` 旗標、HSTS 與 HTTP 安全標頭~~ ✅（A02 程式層與 A05 已於 2026-12-06 完成；尚餘正式環境 MSSQL/Redis/F5 TLS 憑證與啟用 HTTPS 旗標） | A01, A02, A04, A05, A07, A10 |
+| **P1（上線前必改）** | 1. ~~改寫為伺服器端一次性 CAPTCHA~~ ✅（2026-12-05 已完成）；仍須在登入／Token API 導入 Rate Limiting 與帳號鎖定<br>2. ~~`/api/Mgr/tokens` 改以不可逆 `TokenId` 取代回傳原始活體 Token~~ ✅（2026-12-07 已完成）；仍須於 `/api/Mgr/publish` 加入目標位址白名單防 SSRF<br>3. ~~修正 `NormalizeReturnUrl`（改用 `Url.IsLocalUrl`）與表單／Cookie API Anti-CSRF（`[ValidateAntiForgeryToken]`）~~ ✅（2026-12-05 已完成）<br>4. ~~補齊 JWE AAD、Cookie `Secure` 旗標、HSTS 與 HTTP 安全標頭~~ ✅（A02 程式層與 A05 已於 2026-12-06 完成；尚餘正式環境 MSSQL/Redis/F5 TLS 憑證與啟用 HTTPS 旗標） | A01, A02, A04, A05, A07, A10 |
 | **P2（強化與合規）** | 1. ~~升級 Bootstrap（修補 XSS CVE）、jQuery、YARP、NLog、StackExchange.Redis~~ ✅（2026-12-07 已完成）；仍須移除未加 SRI 的外部 CDN（A08）<br>2. ~~`AllowedHosts` 白名單化、Dockerfile 改用非 root 使用者~~ ✅（2026-12-06 已完成）；仍須為 Redis 反向代理快取加入 HMAC 完整性驗證<br>3. 為所有 Regex 加入 Timeout、將 `SecurityFilterMiddleware` 補齊對 JSON 的合理防禦或調整策略、修正 `Logout` sync-over-async | A03, A05, A06, A08 |

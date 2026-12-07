@@ -175,7 +175,7 @@ public sealed class TokenManagerService : ITokenManagerService
             var baseUrl = GetSsoproxyBaseUrl();
             var requestUrl = $"{baseUrl}/api/Mgr/tokens/revoke-token";
             using var request = CreateAuthorizedRequest(HttpMethod.Post, requestUrl);
-            request.Content = JsonContent.Create(new RevokeTokenRequest { Token = token.Trim() });
+            request.Content = JsonContent.Create(new RevokeTokenRequest { TokenId = token.Trim() });
 
             using var response = await _httpClient.SendAsync(request, ct);
             var result = await ReadResponseBodyAsync<RevokeSingleTokenResult>(response, ct)

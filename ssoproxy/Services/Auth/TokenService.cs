@@ -15,11 +15,21 @@ namespace ssoproxy.Services.Auth;
 /// </summary>
 public class TokenService : ITokenService
 {
+    /// <summary>
+    /// Redis 中用於儲存有效 idno 的 key。
+    /// </summary>
     public const string ActiveIdnosRedisKey = "ssoproxy:tokens:active_idnos";
+
+    /// <summary>
+    ///  Redis 中 idno 所對應的 key prefix，後面會接上 idno
+    /// </summary>
     public const string IdnoTokensRedisKeyPrefix = "ssoproxy:tokens:idno:";
+    public const string TokenRedisKeyPrefix = "ssoproxy:token:";
+    public const string TokenMetaRedisKeyPrefix = "ssoproxy:token:meta:";
     private const int DefaultPageSize = 100;
     private const int MaxPageSize = 200;
     private const int MinimumSecretBytes = 32;
+    private const int TokenIdHexLength = 64;
     private const string HkdfInfoContext = "ssoproxy-jwe-a256gcm-v1";
 
     private readonly IRedisDatabase _redisDb;
@@ -74,7 +84,7 @@ public class TokenService : ITokenService
                 throw new GDException(SsoProxyCode.InvalidToken);
             }
 
-            var userInfo = await _redisDb.GetStringAsync(token);
+            var userInfo = await _redisDb.GetStringAsync(GetTokenRedisKey(token));
             _logger.Info("[SSO_TOKEN_VALIDATION] Token validation result: {0}", userInfo);
             if (Util.IsEmpty(userInfo))
             {
@@ -115,12 +125,23 @@ public class TokenService : ITokenService
             }
 
             var effectiveExpiry = expiry ?? TimeSpan.FromMinutes(_tokenExpiryMinutes);
-            await _redisDb.SetStringAsync(token, userJson, effectiveExpiry);
+            var tokenId = ComputeTokenId(token);
+            var tokenKey = GetTokenRedisKeyById(tokenId);
+            await _redisDb.SetStringAsync(tokenKey, userJson, effectiveExpiry);
 
-            if (TryReadTokenMetadata(token, out var idno, out _, out var expiresAtUtc) && !Util.IsEmpty(idno))
+            if (TryReadTokenMetadata(token, out var idno, out var issuedAtUtc, out var expiresAtUtc) && !Util.IsEmpty(idno))
             {
+                var metaJson = JsonSerializer.Serialize(new TokenIndexMetadata
+                {
+                    Idno = idno,
+                    MaskedToken = MaskTokenPreview(token),
+                    IssuedAtUtc = issuedAtUtc,
+                    ExpiresAtUtc = expiresAtUtc
+                });
+                await _redisDb.SetStringAsync(GetTokenMetaRedisKey(tokenId), metaJson, effectiveExpiry);
+
                 var idnoKey = GetIdnoTokensKey(idno);
-                await _redisDb.SetAddAsync(idnoKey, token, effectiveExpiry);
+                await _redisDb.SetAddAsync(idnoKey, tokenId, effectiveExpiry);
 
                 var expiryUnix = (expiresAtUtc ?? DateTimeOffset.UtcNow.Add(effectiveExpiry)).ToUnixTimeSeconds();
                 var existingScore = await _redisDb.SortedSetScoreAsync(ActiveIdnosRedisKey, idno);
@@ -158,11 +179,13 @@ public class TokenService : ITokenService
                 return false;
             }
 
-            var removed = await _redisDb.RemoveAsync(token);
+            var tokenId = ComputeTokenId(token);
+            var removed = await _redisDb.RemoveAsync(GetTokenRedisKeyById(tokenId));
+            await _redisDb.RemoveAsync(GetTokenMetaRedisKey(tokenId));
 
             if (TryReadTokenMetadata(token, out var idno, out _, out _) && !Util.IsEmpty(idno))
             {
-                await CleanupIdnoIndexAfterTokenRemovalAsync(idno, token);
+                await CleanupIdnoIndexAfterTokenRemovalAsync(idno, tokenId);
             }
 
             _logger.Info(profiler.StopLog("Removed token from Redis. Input: {@Input}, Output: {Removed}"), inputParams, removed);
@@ -268,15 +291,17 @@ public class TokenService : ITokenService
 
             var trimmedIdno = idno.Trim();
             var idnoKey = GetIdnoTokensKey(trimmedIdno);
-            var tokens = await _redisDb.SetMembersAsync(idnoKey);
+            var tokenIds = await _redisDb.SetMembersAsync(idnoKey);
 
             var revokedCount = 0;
-            foreach (var token in tokens)
+            foreach (var tokenId in tokenIds)
             {
-                if (await _redisDb.RemoveAsync(token))
+                if (await _redisDb.RemoveAsync(GetTokenRedisKeyById(tokenId)))
                 {
                     revokedCount++;
                 }
+
+                await _redisDb.RemoveAsync(GetTokenMetaRedisKey(tokenId));
             }
 
             await _redisDb.RemoveAsync(idnoKey);
@@ -307,17 +332,47 @@ public class TokenService : ITokenService
     public async Task<RevokeSingleTokenResult> RevokeSingleTokenAsync(string token)
     {
         var profiler = new Profiler(nameof(TokenService));
-        var inputParams = new { Method = nameof(RevokeSingleTokenAsync), Token = token };
+        var trimmedInput = token?.Trim() ?? string.Empty;
+        var tokenId = IsTokenIdHex(trimmedInput) ? trimmedInput.ToLowerInvariant() : (Util.IsEmpty(trimmedInput) ? string.Empty : ComputeTokenId(trimmedInput));
+        var inputParams = new { Method = nameof(RevokeSingleTokenAsync), TokenId = tokenId };
         _logger.Trace(profiler.StartLog("Revoking single token. Input: {@Input}"), inputParams);
 
         try
         {
-            if (Util.IsEmpty(token))
+            if (Util.IsEmpty(trimmedInput))
             {
                 throw new GDException(GDExCode.InvalidInput);
             }
 
-            var removed = await RemoveTokenAsync(token.Trim());
+            string? idno = null;
+            var metaJson = await _redisDb.GetStringAsync(GetTokenMetaRedisKey(tokenId));
+            if (!Util.IsEmpty(metaJson))
+            {
+                try
+                {
+                    var meta = JsonSerializer.Deserialize<TokenIndexMetadata>(metaJson!);
+                    idno = meta?.Idno;
+                }
+                catch (JsonException)
+                {
+                    // 忽略損壞的中繼資料，繼續執行撤銷
+                }
+            }
+
+            if (Util.IsEmpty(idno) && !IsTokenIdHex(trimmedInput) &&
+                TryReadTokenMetadata(trimmedInput, out var parsedIdno, out _, out _))
+            {
+                idno = parsedIdno;
+            }
+
+            var removed = await _redisDb.RemoveAsync(GetTokenRedisKeyById(tokenId));
+            await _redisDb.RemoveAsync(GetTokenMetaRedisKey(tokenId));
+
+            if (!Util.IsEmpty(idno))
+            {
+                await CleanupIdnoIndexAfterTokenRemovalAsync(idno!, tokenId);
+            }
+
             var result = new RevokeSingleTokenResult
             {
                 Revoked = removed,
@@ -347,6 +402,7 @@ public class TokenService : ITokenService
 
         var payloadJson = JsonSerializer.Serialize(new
         {
+            jti = Guid.NewGuid().ToString("N"),
             sub = idno[0],
             iat = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             exp = DateTimeOffset.UtcNow.AddMinutes(_tokenExpiryMinutes).ToUnixTimeSeconds()
@@ -395,25 +451,53 @@ public class TokenService : ITokenService
     private async Task<OnlineIdnoSummary?> BuildLiveIdnoSummaryAsync(string idno, DateTimeOffset now)
     {
         var idnoKey = GetIdnoTokensKey(idno);
-        var tokens = await _redisDb.SetMembersAsync(idnoKey);
-        if (tokens.Length == 0)
+        var tokenIds = await _redisDb.SetMembersAsync(idnoKey);
+        if (tokenIds.Length == 0)
         {
             await _redisDb.SortedSetRemoveAsync(ActiveIdnosRedisKey, idno);
             return null;
         }
 
         var activeDetails = new List<ActiveTokenDetail>();
-        foreach (var token in tokens)
+        foreach (var tokenId in tokenIds)
         {
-            var ttl = await _redisDb.GetTimeToLiveAsync(token);
-            var exists = ttl.HasValue || await _redisDb.KeyExistsAsync(token);
+            var tokenKey = GetTokenRedisKeyById(tokenId);
+            var ttl = await _redisDb.GetTimeToLiveAsync(tokenKey);
+            var exists = ttl.HasValue || await _redisDb.KeyExistsAsync(tokenKey);
             if (!exists)
             {
-                await _redisDb.SetRemoveAsync(idnoKey, token);
+                await _redisDb.SetRemoveAsync(idnoKey, tokenId);
+                await _redisDb.RemoveAsync(GetTokenMetaRedisKey(tokenId));
                 continue;
             }
 
-            TryReadTokenMetadata(token, out _, out var issuedAtUtc, out var tokenExpiresAtUtc);
+            string maskedToken = MaskTokenIdPreview(tokenId);
+            DateTimeOffset? issuedAtUtc = null;
+            DateTimeOffset? tokenExpiresAtUtc = null;
+
+            var metaJson = await _redisDb.GetStringAsync(GetTokenMetaRedisKey(tokenId));
+            if (!Util.IsEmpty(metaJson))
+            {
+                try
+                {
+                    var meta = JsonSerializer.Deserialize<TokenIndexMetadata>(metaJson!);
+                    if (meta is not null)
+                    {
+                        if (!Util.IsEmpty(meta.MaskedToken))
+                        {
+                            maskedToken = meta.MaskedToken;
+                        }
+
+                        issuedAtUtc = meta.IssuedAtUtc;
+                        tokenExpiresAtUtc = meta.ExpiresAtUtc;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // 忽略異常的中繼資料，改用遮罩後的 TokenId 顯示
+                }
+            }
+
             var effectiveExpiresAtUtc = ttl.HasValue
                 ? now.Add(ttl.Value)
                 : tokenExpiresAtUtc;
@@ -426,15 +510,16 @@ public class TokenService : ITokenService
 
             if (effectiveExpiresAtUtc.HasValue && remainingSeconds <= 0)
             {
-                await _redisDb.RemoveAsync(token);
-                await _redisDb.SetRemoveAsync(idnoKey, token);
+                await _redisDb.RemoveAsync(tokenKey);
+                await _redisDb.RemoveAsync(GetTokenMetaRedisKey(tokenId));
+                await _redisDb.SetRemoveAsync(idnoKey, tokenId);
                 continue;
             }
 
             activeDetails.Add(new ActiveTokenDetail
             {
-                Token = token,
-                MaskedToken = MaskTokenPreview(token),
+                TokenId = tokenId,
+                MaskedToken = maskedToken,
                 IssuedAtUtc = issuedAtUtc,
                 ExpiresAtUtc = effectiveExpiresAtUtc,
                 RemainingSeconds = remainingSeconds
@@ -463,22 +548,24 @@ public class TokenService : ITokenService
         };
     }
 
-    private async Task CleanupIdnoIndexAfterTokenRemovalAsync(string idno, string removedToken)
+    private async Task CleanupIdnoIndexAfterTokenRemovalAsync(string idno, string removedTokenId)
     {
         var idnoKey = GetIdnoTokensKey(idno);
-        await _redisDb.SetRemoveAsync(idnoKey, removedToken);
+        await _redisDb.SetRemoveAsync(idnoKey, removedTokenId);
 
-        var remainingTokens = await _redisDb.SetMembersAsync(idnoKey);
+        var remainingTokenIds = await _redisDb.SetMembersAsync(idnoKey);
         var hasLiveToken = false;
         long maxExpiryUnix = 0;
 
-        foreach (var candidate in remainingTokens)
+        foreach (var candidateId in remainingTokenIds)
         {
-            var ttl = await _redisDb.GetTimeToLiveAsync(candidate);
-            var exists = ttl.HasValue || await _redisDb.KeyExistsAsync(candidate);
+            var tokenKey = GetTokenRedisKeyById(candidateId);
+            var ttl = await _redisDb.GetTimeToLiveAsync(tokenKey);
+            var exists = ttl.HasValue || await _redisDb.KeyExistsAsync(tokenKey);
             if (!exists)
             {
-                await _redisDb.SetRemoveAsync(idnoKey, candidate);
+                await _redisDb.SetRemoveAsync(idnoKey, candidateId);
+                await _redisDb.RemoveAsync(GetTokenMetaRedisKey(candidateId));
                 continue;
             }
 
@@ -645,9 +732,73 @@ public class TokenService : ITokenService
         }
     }
 
+    public static string ComputeTokenId(string token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(token.Trim()));
+        return Convert.ToHexString(hashBytes).ToLowerInvariant();
+    }
+
+    public static string GetTokenRedisKey(string tokenOrTokenId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenOrTokenId);
+        var trimmed = tokenOrTokenId.Trim();
+        var tokenId = IsTokenIdHex(trimmed) ? trimmed.ToLowerInvariant() : ComputeTokenId(trimmed);
+        return GetTokenRedisKeyById(tokenId);
+    }
+
+    private static string GetTokenRedisKeyById(string tokenId)
+    {
+        return $"{TokenRedisKeyPrefix}{tokenId.Trim()}";
+    }
+
+    private static string GetTokenMetaRedisKey(string tokenId)
+    {
+        return $"{TokenMetaRedisKeyPrefix}{tokenId.Trim()}";
+    }
+
+    private static bool IsTokenIdHex(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length != TokenIdHexLength)
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            var isHex = (ch >= '0' && ch <= '9') ||
+                        (ch >= 'a' && ch <= 'f') ||
+                        (ch >= 'A' && ch <= 'F');
+            if (!isHex)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string MaskTokenIdPreview(string tokenId)
+    {
+        if (tokenId.Length <= 16)
+        {
+            return tokenId;
+        }
+
+        return $"{tokenId[..8]}...{tokenId[^8..]}";
+    }
+
     private static string GetIdnoTokensKey(string idno)
     {
         return $"{IdnoTokensRedisKeyPrefix}{idno.Trim()}";
+    }
+
+    private sealed class TokenIndexMetadata
+    {
+        public string Idno { get; set; } = string.Empty;
+        public string MaskedToken { get; set; } = string.Empty;
+        public DateTimeOffset? IssuedAtUtc { get; set; }
+        public DateTimeOffset? ExpiresAtUtc { get; set; }
     }
 
     private static string MaskTokenPreview(string token)

@@ -261,7 +261,7 @@ public class TokenServiceTests
         await tokenService.AddTokenAsync(staleToken, "{\"id\":\"E555555555\"}", TimeSpan.FromMinutes(30));
 
         // 模擬 Redis 自然到期移除該 token 字串鍵
-        redis.ExpireStringImmediately(staleToken);
+        redis.ExpireStringImmediately(TokenService.GetTokenRedisKey(staleToken));
 
         var online = await tokenService.GetOnlineIdnosAsync();
 
