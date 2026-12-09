@@ -1,0 +1,9 @@
+1. 使用nuxt4產生一個網站
+2. 靜態畫面存放在static-pagse中
+3. 使用tailwindcss做畫面的設計
+4. 網站路徑為`/etreasury`
+5. 首頁路徑為`/etreasury/index`
+6. 開啟任一頁面時，檢查pinia是否有登入資訊以及cookie中是否有sso_token，有sso_token的話立刻呼叫ssoproxy api (/api/auth/me) 取得user info並更新pinia state
+    - if pinia contains user info, then redirect to target path
+    - if pinia does not contains user, and cookie contains sso_token info, then call ssoproxy api (/api/auth/me) to get user info and update pinia state.
+    - if pinia does not contains user, and cookie does not contains sso_token info, then redirect to ssoproxy login page.

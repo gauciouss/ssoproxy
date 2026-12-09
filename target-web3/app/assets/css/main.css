@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+    --color-brand-navy: #003B95;
+    --color-brand-blue: #0052CC;
+    --color-brand-bright: #0A66E8;
+    --color-brand-accent: #0066FF;
+    --color-surface-bg: #F3F4F6;
+    --color-status-green: #2E9E1E;
+    --color-status-red: #F00014;
+    --font-sans: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+}
+
+html,
+body {
+    font-family: var(--font-sans);
+    background-color: #E5E7EB;
+    color: #111827;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* 自訂出金金額滑桿樣式 */
+input[type="range"].et-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    border-radius: 9999px;
+    background: #E5E7EB;
+    outline: none;
+}
+
+input[type="range"].et-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    background: #0A66E8;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(10, 102, 232, 0.35);
+    border: 2px solid #FFFFFF;
+}
+
+input[type="range"].et-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    background: #0A66E8;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(10, 102, 232, 0.35);
+    border: 2px solid #FFFFFF;
+}

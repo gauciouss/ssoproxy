@@ -259,6 +259,31 @@ services:
     networks:
       - sso-poc-secure-net
 
+  etreasury:
+    build:
+      context: ./target-web3
+      dockerfile: Dockerfile
+    image: etreasury:latest
+    container_name: etreasury
+    restart: always
+    ports:
+      - "9092:3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      NUXT_SSO_PROXY_BASE_URL: http://sso-poc-proxy-1:8080
+      NUXT_PUBLIC_SSO_AUTH_ME_PATH: /api/auth/me
+      NUXT_PUBLIC_SSO_LOGIN_PATH: /Home/SsoLogin
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/etreasury/api/session/check || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - sso-poc-secure-net
+
 volumes:
   mssql-data:
   ssoproxy-dp-keys:

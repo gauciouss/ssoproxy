@@ -1,0 +1,28 @@
+{
+    "name": "target-web3-etreasury",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "nuxt build",
+        "dev": "nuxt dev",
+        "generate": "nuxt generate",
+        "preview": "nuxt preview",
+        "postinstall": "nuxt prepare",
+        "typecheck": "nuxt typecheck",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@pinia/nuxt": "^0.11.0",
+        "@tailwindcss/vite": "^4.1.0",
+        "nuxt": "^4.0.0",
+        "pinia": "^3.0.1",
+        "tailwindcss": "^4.1.0",
+        "vue": "^3.5.13",
+        "vue-router": "^4.5.0"
+    },
+    "devDependencies": {
+        "typescript": "^5.8.0",
+        "vitest": "^3.1.1",
+        "vue-tsc": "^2.2.8"
+    }
+}
