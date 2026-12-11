@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using gd.Util;
 using NLog;
 using ssoproxymgr.Models;
@@ -9,6 +10,9 @@ namespace ssoproxymgr.Services;
 
 public sealed class ReverseProxyManagerService
 {
+    public const string InternalHttpClientName = "SsoproxyInternal";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly IConfiguration _configuration;
     private readonly IReverseProxyConfigDao _configDao;
     private readonly HttpClient _httpClient;
@@ -19,7 +23,7 @@ public sealed class ReverseProxyManagerService
     {
         _configuration = configuration;
         _configDao = configDao;
-        _httpClient = httpClientFactory.CreateClient();
+        _httpClient = httpClientFactory.CreateClient(InternalHttpClientName);
         _httpContextAccessor = httpContextAccessor;
     }
 
@@ -131,37 +135,114 @@ public sealed class ReverseProxyManagerService
         {
             await SaveConfigAsync(payload);
 
-            var ssoproxyApiUrl = _configuration["SsoproxyApiBaseUrl"] ?? "http://localhost:5000";
+            var targetBaseUrls = ResolvePublishBaseUrls();
             var httpContext = _httpContextAccessor.HttpContext;
             var sessionToken = httpContext?.Session.GetLoginUser()?.SsoproxyAccessToken;
             var proxyToken = !string.IsNullOrWhiteSpace(sessionToken)
                 ? sessionToken
                 : httpContext?.User?.FindFirst("SsoproxyAccessToken")?.Value;
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{ssoproxyApiUrl.TrimEnd('/')}/api/Mgr/publish")
+            var failures = new List<string>();
+            foreach (var baseUrl in targetBaseUrls)
             {
-                Content = JsonContent.Create(payload)
-            };
+                var publishUrl = $"{baseUrl.TrimEnd('/')}/api/Mgr/publish";
+                using var request = new HttpRequestMessage(HttpMethod.Post, publishUrl)
+                {
+                    Content = JsonContent.Create(payload)
+                };
 
-            if (!string.IsNullOrWhiteSpace(proxyToken))
-            {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", proxyToken);
+                if (!string.IsNullOrWhiteSpace(proxyToken))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", proxyToken);
+                }
+
+                HttpResponseMessage response;
+                try
+                {
+                    response = await _httpClient.SendAsync(request);
+                }
+                catch (Exception sendEx)
+                {
+                    failures.Add($"{baseUrl}: {sendEx.Message}");
+                    continue;
+                }
+
+                using (response)
+                {
+                    var rawBody = await response.Content.ReadAsStringAsync();
+
+                    if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400)
+                    {
+                        var location = response.Headers.Location?.ToString() ?? string.Empty;
+                        failures.Add($"{baseUrl}: 被重導向（HTTP {(int)response.StatusCode} {location}），請確認 ssoproxy 的 BypassIP 白名單與驗證設定。");
+                        continue;
+                    }
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        failures.Add($"{baseUrl}: HTTP {(int)response.StatusCode} - {rawBody}");
+                        continue;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(rawBody) || rawBody.TrimStart().StartsWith("<", StringComparison.Ordinal))
+                    {
+                        failures.Add($"{baseUrl}: 回傳非 JSON 內容（疑似被重導向至登入頁）。");
+                        continue;
+                    }
+
+                    try
+                    {
+                        var publishResult = JsonSerializer.Deserialize<PublishApiResponse>(rawBody, JsonOptions);
+                        if (publishResult is null || !publishResult.Success)
+                        {
+                            failures.Add($"{baseUrl}: 發佈回應失敗（{publishResult?.Message ?? rawBody}）。");
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                        failures.Add($"{baseUrl}: 無法解析發佈回應 JSON。");
+                    }
+                }
             }
 
-            var response = await _httpClient.SendAsync(request);
-
-            if (!response.IsSuccessStatusCode)
+            if (failures.Count > 0)
             {
-                var message = await response.Content.ReadAsStringAsync();
-                throw new InvalidOperationException($"Publish to ssoproxy failed: {response.StatusCode} - {message}");
+                throw new InvalidOperationException($"Publish to ssoproxy failed ({failures.Count}/{targetBaseUrls.Count}): {string.Join(" | ", failures)}");
             }
 
-            _logger.Info(profiler.StopLog("params: payload={@Payload}, result=StatusCode({StatusCode})"), payload, (int)response.StatusCode);
+            _logger.Info(profiler.StopLog("params: payload={@Payload}, publishedNodes={NodeCount}, nodes={@Nodes}"), payload, targetBaseUrls.Count, targetBaseUrls);
         }
         catch (Exception ex)
         {
             _logger.Error(ex, profiler.StopLog("params: payload={@Payload}, error={Error}"), payload, ex.Message);
             throw;
         }
+    }
+
+    internal IReadOnlyList<string> ResolvePublishBaseUrls()
+    {
+        var configuredUrls = _configuration["SsoproxyPublishBaseUrls"];
+        if (string.IsNullOrWhiteSpace(configuredUrls))
+        {
+            configuredUrls = _configuration["SsoproxyApiBaseUrl"];
+        }
+
+        if (string.IsNullOrWhiteSpace(configuredUrls))
+        {
+            return new[] { "http://localhost:5000" };
+        }
+
+        var urls = configuredUrls
+            .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return urls.Count > 0 ? urls : new[] { "http://localhost:5000" };
+    }
+
+    private sealed class PublishApiResponse
+    {
+        public bool Success { get; set; }
+        public string? Message { get; set; }
     }
 }

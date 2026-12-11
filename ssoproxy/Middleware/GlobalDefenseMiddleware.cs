@@ -2,6 +2,7 @@ using gd.Core;
 using gd.Util;
 using NLog;
 using ssoproxy.Core;
+using ssoproxy.Filters;
 using ssoproxy.Repository.Redis;
 using ssoproxy.Services.Auth;
 
@@ -24,27 +25,32 @@ namespace ssoproxy.Middleware
         private readonly RequestDelegate _next;
         private static readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
-        private IRedisDatabase _redisDatabase;
+        private readonly IRedisDatabase _redisDatabase;
 
-        private ITokenService _tokenService;
+        private readonly ITokenService _tokenService;
 
-        private IConfiguration _configuration;
+        private readonly IConfiguration _configuration;
 
-        public GlobalDefenseMiddleware(RequestDelegate next, IRedisDatabase redisDatabase, ITokenService tokenService, IConfiguration configuration)
+        private readonly IWebHostEnvironment? _environment;
+
+        public GlobalDefenseMiddleware(
+            RequestDelegate next,
+            IRedisDatabase redisDatabase,
+            ITokenService tokenService,
+            IConfiguration configuration,
+            IWebHostEnvironment? environment = null)
         {
             _next = next;
             _redisDatabase = redisDatabase;
             _tokenService = tokenService;
             _configuration = configuration;
+            _environment = environment;
         }
 
 
         /// <summary>
         /// 調用中间件逻辑
         /// 邏輯說明：檢查請求是否符合免驗證條件，若不符合則驗證 Token
-        /// </summary>
-        /// <param name="context"></param>
-        /// <returns></returns> <summary>        
         /// </summary>
         /// <param name="context"></param>
         /// <returns></returns>
@@ -65,11 +71,11 @@ namespace ssoproxy.Middleware
                     return;
                 }
 
-                // 取得 bypass ip，不用驗證 token
+                // 取得 bypass ip，不用驗證 token（統一使用精確白名單比對，避免子字串誤判）
                 string? bypassIP = _configuration["BypassIP"];
                 string clientIP = HttpUtil.GetClientIp(context);
                 _logger.Debug("client ip: {0}", clientIP);
-                if (!Util.IsEmpty(bypassIP) && bypassIP!.IndexOf(clientIP) >= 0)
+                if (BypassIpFilter.IsIpAllowed(clientIP, bypassIP))
                 {
                     _logger.Info("clientIP: {0} in ByPassIP: {1}", clientIP, bypassIP);
                     await _next(context);
@@ -78,9 +84,13 @@ namespace ssoproxy.Middleware
 
 
                 var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
+                var authenticatedFromCookie = false;
+                string? activeCookieToken = null;
                 if (Util.IsEmpty(authHeader) &&
                     SsoCookieHelper.TryGetSsoTokenCookie(context.Request, out var cookieToken))
                 {
+                    authenticatedFromCookie = true;
+                    activeCookieToken = cookieToken;
                     authHeader = $"Bearer {cookieToken}";
                 }
 
@@ -96,21 +106,33 @@ namespace ssoproxy.Middleware
                     return;
                 }
 
-                string? userJson;
-                try
-                {
-                    userJson = await _tokenService.ValidateTokenAsync(authHeader);
-                }
-                catch (GDException ex) when (
-                    string.Equals(ex.ErrorCode, SsoProxyCode.InvalidToken.Code, StringComparison.Ordinal) ||
-                    string.Equals(ex.ErrorCode, SsoProxyCode.TokenExpired.Code, StringComparison.Ordinal))
-                {
-                    var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
-                    var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
+                var hasSharedCookieDomain = !string.IsNullOrWhiteSpace(SsoCookieHelper.GetCookieDomain(_configuration, context.Request));
+                var hasDuplicateCookie = authenticatedFromCookie && SsoCookieHelper.HasDuplicateSsoTokenCookie(context.Request);
 
-                    _logger.Info(profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, token validation failed ({1}); redirecting to the SSO login page, returnUrl={2}"), traceId, ex.Message, returnUrl);
-                    context.Response.Redirect(loginUrl);
-                    return;
+                string? userJson = null;
+                string? validatedToken = activeCookieToken;
+                GDException? lastTokenException = null;
+
+                var candidateHeaders = BuildCandidateAuthHeaders(authHeader!, activeCookieToken, hasDuplicateCookie, context.Request);
+                foreach (var candidate in candidateHeaders)
+                {
+                    try
+                    {
+                        var result = await _tokenService.ValidateTokenAsync(candidate.AuthHeader);
+                        if (!Util.IsEmpty(result))
+                        {
+                            userJson = result;
+                            validatedToken = candidate.RawToken;
+                            lastTokenException = null;
+                            break;
+                        }
+                    }
+                    catch (GDException ex) when (
+                        string.Equals(ex.ErrorCode, SsoProxyCode.InvalidToken.Code, StringComparison.Ordinal) ||
+                        string.Equals(ex.ErrorCode, SsoProxyCode.TokenExpired.Code, StringComparison.Ordinal))
+                    {
+                        lastTokenException = ex;
+                    }
                 }
 
                 if (!Util.IsEmpty(userJson))
@@ -118,15 +140,33 @@ namespace ssoproxy.Middleware
                     context.Request.Headers.Remove("Authorization");
                     context.Request.Headers["X-User-Info"] = userJson;
 
+                    if (hasSharedCookieDomain && hasDuplicateCookie && !string.IsNullOrWhiteSpace(validatedToken))
+                    {
+                        // 偵測到同名 sso_token（歷史 Host-Only Cookie 殘留）：
+                        // 1. 正規化轉發給下游（如 Nuxt SSR）的 Cookie Header，僅保留有效 Token
+                        // 2. 下發刪除 Host-Only Cookie 指令，讓瀏覽器自動清除殘留（保留 .gd.com Cookie）
+                        SsoCookieHelper.NormalizeDuplicateSsoTokenHeader(context.Request, validatedToken);
+                        SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
+                        _logger.Info("[SSO_COOKIE_HEAL] TraceId: {0}, purged stale host-only sso_token and normalized Cookie header for host {1}", traceId, context.Request.Host.Host);
+                    }
+
                     _logger.Info(profiler.StopLog("[SSO_AUTH_SUCCESS] TraceId: {0}, path: {1}"), traceId, requestPath);
                     await _next(context);
                 }
                 else
                 {
+                    if (hasSharedCookieDomain && hasDuplicateCookie)
+                    {
+                        SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
+                    }
+
                     var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
                     var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
 
-                    _logger.Info(profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, token expired or not found; redirecting to the SSO login page, returnUrl={1}"), traceId, returnUrl);
+                    var reason = lastTokenException is not null
+                        ? $"token validation failed ({lastTokenException.Message})"
+                        : "token expired or not found";
+                    _logger.Info(profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, {1}; redirecting to the SSO login page, returnUrl={2}"), traceId, reason, returnUrl);
                     context.Response.Redirect(loginUrl);
                 }
             }
@@ -148,6 +188,41 @@ namespace ssoproxy.Middleware
 
                 context.Response.Redirect("/Home/Error");
             }
+        }
+
+        private static List<(string AuthHeader, string? RawToken)> BuildCandidateAuthHeaders(
+            string primaryAuthHeader,
+            string? primaryCookieToken,
+            bool hasDuplicateCookie,
+            HttpRequest request)
+        {
+            var candidates = new List<(string AuthHeader, string? RawToken)>
+            {
+                (primaryAuthHeader, primaryCookieToken)
+            };
+
+            if (!hasDuplicateCookie)
+            {
+                return candidates;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(primaryCookieToken))
+            {
+                seen.Add(primaryCookieToken);
+            }
+
+            var headerTokens = SsoCookieHelper.GetSsoTokenCookieValuesFromHeader(request);
+            for (var i = headerTokens.Count - 1; i >= 0; i--)
+            {
+                var token = headerTokens[i];
+                if (seen.Add(token))
+                {
+                    candidates.Add(($"Bearer {token}", token));
+                }
+            }
+
+            return candidates;
         }
     }
 }

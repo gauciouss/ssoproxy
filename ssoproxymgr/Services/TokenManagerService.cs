@@ -36,7 +36,7 @@ public sealed class TokenManagerService : ITokenManagerService
         IHttpContextAccessor httpContextAccessor)
     {
         _configuration = configuration;
-        _httpClient = httpClientFactory.CreateClient();
+        _httpClient = httpClientFactory.CreateClient(ReverseProxyManagerService.InternalHttpClientName);
         _httpContextAccessor = httpContextAccessor;
     }
 

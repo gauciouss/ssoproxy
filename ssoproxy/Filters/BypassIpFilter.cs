@@ -60,7 +60,7 @@ public sealed class BypassIpFilter : IAsyncActionFilter
         }
     }
 
-    private static bool IsIpAllowed(string clientIp, string? bypassIpConfig)
+    internal static bool IsIpAllowed(string? clientIp, string? bypassIpConfig)
     {
         if (Util.IsEmpty(clientIp) || Util.IsEmpty(bypassIpConfig))
         {

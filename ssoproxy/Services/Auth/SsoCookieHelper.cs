@@ -111,6 +111,109 @@ internal static class SsoCookieHelper
     }
 
     /// <summary>
+    /// 取得請求 Cookie Header 中所有非空的 sso_token 值（保留原始順序）。
+    /// </summary>
+    public static IReadOnlyList<string> GetSsoTokenCookieValuesFromHeader(HttpRequest request)
+    {
+        var values = new List<string>();
+        foreach (var headerValue in request.Headers.Cookie)
+        {
+            if (string.IsNullOrWhiteSpace(headerValue))
+            {
+                continue;
+            }
+
+            foreach (var segment in headerValue.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var eqIndex = segment.IndexOf('=');
+                if (eqIndex <= 0)
+                {
+                    continue;
+                }
+
+                var name = segment[..eqIndex].Trim();
+                if (!string.Equals(name, DefaultCookieName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var value = segment[(eqIndex + 1)..].Trim();
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    values.Add(value);
+                }
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>
+    /// 檢查請求是否包含多筆同名 sso_token Cookie（例如歷史殘留的 Host-Only Cookie 與跨子網域 Cookie 並存）。
+    /// </summary>
+    public static bool HasDuplicateSsoTokenCookie(HttpRequest request)
+    {
+        return GetSsoTokenCookieValuesFromHeader(request).Count > 1;
+    }
+
+    /// <summary>
+    /// 將重複的 sso_token Cookie Header 正規化，只保留本次通過驗證的有效 Token，避免下游（如 Nuxt SSR）解析到過期的 Host-Only Cookie。
+    /// </summary>
+    public static void NormalizeDuplicateSsoTokenHeader(HttpRequest request, string activeToken)
+    {
+        if (string.IsNullOrWhiteSpace(activeToken))
+        {
+            return;
+        }
+
+        var keptPairs = new List<string>();
+        foreach (var headerValue in request.Headers.Cookie)
+        {
+            if (string.IsNullOrWhiteSpace(headerValue))
+            {
+                continue;
+            }
+
+            foreach (var segment in headerValue.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var eqIndex = segment.IndexOf('=');
+                if (eqIndex > 0)
+                {
+                    var name = segment[..eqIndex].Trim();
+                    if (string.Equals(name, DefaultCookieName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                }
+
+                keptPairs.Add(segment);
+            }
+        }
+
+        keptPairs.Add($"{DefaultCookieName}={activeToken}");
+        request.Headers.Cookie = string.Join("; ", keptPairs);
+    }
+
+    /// <summary>
+    /// 僅刪除當前 Host 的 Host-Only sso_token Cookie，不動跨子網域（例如 .gd.com）Cookie。
+    /// </summary>
+    public static void DeleteHostOnlyAuthCookie(
+        HttpResponse response,
+        HttpRequest request,
+        IConfiguration? configuration,
+        IWebHostEnvironment? environment = null)
+    {
+        var secure = ShouldUseSecureCookie(configuration, request, environment);
+        response.Cookies.Delete(DefaultCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = secure,
+            SameSite = SameSiteMode.Lax,
+            Path = "/"
+        });
+    }
+
+    /// <summary>
     /// 將 Token 設定到 Cookie 中
     /// </summary>
     /// <param name="response"></param>
@@ -132,6 +235,12 @@ internal static class SsoCookieHelper
         var domain = string.Equals(cookieName, HostPrefixCookieName, StringComparison.Ordinal)
             ? null
             : GetCookieDomain(configuration, request);
+
+        if (!string.IsNullOrWhiteSpace(domain))
+        {
+            // 寫入跨子網域 Cookie 前，順便清除當前 Host 可能殘留的舊 Host-Only sso_token
+            DeleteHostOnlyAuthCookie(response, request, configuration, environment);
+        }
 
         response.Cookies.Append(cookieName, token, new CookieOptions
         {

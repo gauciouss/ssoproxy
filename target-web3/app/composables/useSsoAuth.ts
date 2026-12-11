@@ -57,11 +57,11 @@ export function useSsoAuth() {
                 if (requestHeaders.cookie) {
                     headers.cookie = requestHeaders.cookie;
                 }
-                if (tokenValue) {
-                    headers.authorization = `Bearer ${tokenValue}`;
-                }
-                else if (requestHeaders.authorization) {
+                if (requestHeaders.authorization) {
                     headers.authorization = requestHeaders.authorization;
+                }
+                else if (!requestHeaders.cookie && tokenValue) {
+                    headers.authorization = `Bearer ${tokenValue}`;
                 }
 
                 rawResponse = await $fetch<RawResponseEntity<unknown>>(`${baseUrl}${authMePath}`, {

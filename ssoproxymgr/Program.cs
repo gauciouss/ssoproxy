@@ -52,6 +52,11 @@ builder.Services.AddControllersWithViews(options =>
     options.Filters.Add<SessionAuthorizeFilter>();
 });
 builder.Services.AddHttpClient();
+builder.Services.AddHttpClient("SsoproxyInternal")
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false
+    });
 builder.Services.AddHttpContextAccessor();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
