@@ -222,6 +222,11 @@ public class ReverseProxyConfigServiceTests
             return Task.FromResult(value);
         }
 
+        public Task<string?> GetDeleteStringAsync(string key)
+        {
+            return Task.FromResult(Store.Remove(key, out var value) ? value : null);
+        }
+
         public Task SetStringAsync(string key, string value, TimeSpan? expiry = null)
         {
             if (ThrowOnWrite)
@@ -236,5 +241,38 @@ public class ReverseProxyConfigServiceTests
 
         public Task<bool> RemoveAsync(string key)
             => Task.FromResult(Store.Remove(key));
+
+        public Task<TimeSpan?> GetTimeToLiveAsync(string key)
+            => Task.FromResult<TimeSpan?>(Store.ContainsKey(key) ? LastExpiry : null);
+
+        public Task<bool> KeyExistsAsync(string key)
+            => Task.FromResult(Store.ContainsKey(key));
+
+        public Task SetAddAsync(string key, string value, TimeSpan? expiry = null)
+            => Task.CompletedTask;
+
+        public Task<bool> SetRemoveAsync(string key, string value)
+            => Task.FromResult(false);
+
+        public Task<string[]> SetMembersAsync(string key)
+            => Task.FromResult(Array.Empty<string>());
+
+        public Task SortedSetAddAsync(string key, string member, double score)
+            => Task.CompletedTask;
+
+        public Task<double?> SortedSetScoreAsync(string key, string member)
+            => Task.FromResult<double?>(null);
+
+        public Task<bool> SortedSetRemoveAsync(string key, string member)
+            => Task.FromResult(false);
+
+        public Task<long> SortedSetRemoveRangeByScoreAsync(string key, double start, double stop)
+            => Task.FromResult(0L);
+
+        public Task<string[]> SortedSetRangeByScoreDescendingAsync(
+            string key,
+            double minScore = double.NegativeInfinity,
+            double maxScore = double.PositiveInfinity)
+            => Task.FromResult(Array.Empty<string>());
     }
 }

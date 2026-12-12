@@ -1,6 +1,11 @@
 obj/
 bin/
 logs/
+.env
+.env.local
+ssoproxy/keys/
+**/keys/*.xml
+**/appsettings.Local.json
 .projectmem/events.jsonl
 .projectmem/watch.pid
 .projectmem/watch.log

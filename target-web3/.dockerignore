@@ -1,0 +1,9 @@
+node_modules
+.nuxt
+.output
+.env
+package-lock.json
+static-page
+tests
+coverage
+README.md

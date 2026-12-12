@@ -72,7 +72,7 @@ public class DashboardApiController : ControllerBase
 
         var now = DateTime.Now;
         var activeStopIndustries = stopIndustries
-            .Where(x => x.IsEnabled && x.StartTime <= now && x.EndTime >= now)
+            .Where(x => x.IsConfigured && x.IsEnabled && x.StartTime.HasValue && x.EndTime.HasValue && x.StartTime.Value <= now && x.EndTime.Value >= now)
             .ToList();
 
         var summary = new
@@ -95,6 +95,7 @@ public class DashboardApiController : ControllerBase
             stopIndustry = new
             {
                 totalCount = stopIndustries.Count,
+                configuredCount = stopIndustries.Count(x => x.IsConfigured),
                 activeCount = activeStopIndustries.Count,
                 activeItems = activeStopIndustries
             },

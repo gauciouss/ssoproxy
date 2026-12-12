@@ -13,47 +13,49 @@
         <button class="btn btn-outline-secondary btn-sm" type="button" id="reloadStopIndustryBtn">
             <i class="mdi mdi-refresh me-1"></i>重新載入
         </button>
-        <button class="btn btn-gradient-danger btn-sm" type="button" id="openCreateStopIndustryBtn">
-            <i class="mdi mdi-plus me-1"></i>新增站停業種
-        </button>
     </div>
 </div>
 
 <div class="card mb-4">
     <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
-        <div id="stopIndustryStatus" class="status-toast"></div>
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <input type="text" id="stopIndustryKeyword" class="form-control form-control-sm" style="width: 220px;" placeholder="搜尋業種代碼或名稱..." />
-            <select id="stopIndustryFilter" class="form-select form-select-sm" style="width: 140px;">
-                <option value="all">全部狀態</option>
-                <option value="stopping">暫停中</option>
-                <option value="scheduled">排程中</option>
-                <option value="ended">已結束</option>
-                <option value="disabled">已停用</option>
-            </select>
-        </div>
+        <div id="stopIndustryStatus" class="status-toast" role="status" aria-live="polite"></div>
+        <search aria-label="篩選站停業種">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <label for="stopIndustryKeyword" class="visually-hidden">搜尋業種代碼或名稱</label>
+                <input type="search" id="stopIndustryKeyword" name="keyword" class="form-control form-control-sm" style="width: 220px;" placeholder="搜尋業種代碼或名稱..." autocorrect="off" autocapitalize="none" spellcheck="false" />
+                <label for="stopIndustryFilter" class="visually-hidden">篩選狀態</label>
+                <select id="stopIndustryFilter" name="status" class="form-select form-select-sm" style="width: 140px;">
+                    <option value="all">全部狀態</option>
+                    <option value="stopping">暫停中</option>
+                    <option value="scheduled">排程中</option>
+                    <option value="ended">已結束</option>
+                    <option value="disabled">已停用</option>
+                    <option value="unconfigured">未設定</option>
+                </select>
+            </div>
+        </search>
     </div>
 </div>
 
 <div class="card grid-margin">
     <div class="card-body">
-        <div class="d-flex align-items-center justify-content-between mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
             <div class="d-flex align-items-center gap-2">
                 <h4 class="card-title mb-0">暫停服務業種列表</h4>
                 <span id="stopIndustryTotalBadge" class="badge badge-gradient-danger">0</span>
             </div>
-            <span class="small text-muted">當設定為啟用且目前時間落於暫停期間內，即為「暫停中」。</span>
+            <span class="small text-muted">業種清單來源為資料庫 industries 主檔；啟用且目前時間落於暫停期間內即為「暫停中」。</span>
         </div>
         <div class="table-responsive">
             <table class="table table-hover align-middle">
                 <thead>
                     <tr>
-                        <th style="width: 160px;">業種代碼</th>
-                        <th style="min-width: 180px;">業種名稱</th>
+                        <th style="width: 170px;">業種代碼</th>
+                        <th style="min-width: 140px;">業種名稱</th>
                         <th style="width: 110px;">狀態</th>
                         <th style="width: 220px;">暫停服務期間</th>
                         <th style="width: 150px;">最後更新（UTC）</th>
-                        <th style="width: 210px;" class="text-center">操作</th>
+                        <th style="width: 220px;" class="text-center">操作</th>
                     </tr>
                 </thead>
                 <tbody id="stopIndustryTableBody">
@@ -66,42 +68,42 @@
     </div>
 </div>
 
-<!-- 新增 / 編輯站停業種 Modal -->
+<!-- 設定 / 編輯站停業種 Modal -->
 <div class="modal fade" id="stopIndustryModal" tabindex="-1" aria-labelledby="stopIndustryModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
-            <form id="stopIndustryForm">
+            <form id="stopIndustryForm" aria-labelledby="stopIndustryModalLabel" novalidate>
                 <div class="modal-header">
-                    <h5 class="modal-title fw-bold" id="stopIndustryModalLabel">新增站停業種</h5>
+                    <h5 class="modal-title fw-bold" id="stopIndustryModalLabel">設定站停業種</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
                 </div>
                 <div class="modal-body">
-                    <input type="hidden" id="stopIndustryEditMode" value="create" />
-                    <div id="stopIndustryFormError" class="alert alert-danger d-none py-2 small"></div>
+                    <div id="stopIndustryFormError" class="alert alert-danger d-none py-2 small" role="alert" aria-live="assertive"></div>
 
-                    <div class="mb-3">
-                        <label for="industryIdInput" class="form-label fw-semibold">業種代碼 <span class="text-danger">*</span></label>
-                        <input type="text" id="industryIdInput" class="form-control code-font" maxlength="128" required placeholder="例如：BANK / SECURITIES / INSURANCE" />
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="industryNameInput" class="form-label fw-semibold">業種名稱 <span class="text-danger">*</span></label>
-                        <input type="text" id="industryNameInput" class="form-control" maxlength="128" required placeholder="例如：銀行業務" />
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="industryIdInput" class="form-label fw-semibold">業種代碼</label>
+                            <input type="text" id="industryIdInput" name="industryId" class="form-control code-font bg-light" readonly />
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label for="industryNameInput" class="form-label fw-semibold">業種名稱</label>
+                            <input type="text" id="industryNameInput" name="industryName" class="form-control bg-light" readonly />
+                        </div>
                     </div>
 
                     <div class="row">
                         <div class="col-md-6 mb-3">
-                            <label for="stopStartTimeInput" class="form-label fw-semibold">暫停開始時間 <span class="text-danger">*</span></label>
-                            <input type="datetime-local" id="stopStartTimeInput" class="form-control" required />
+                            <label for="stopStartTimeInput" class="form-label fw-semibold">暫停開始時間 <span class="text-danger" aria-hidden="true">*</span></label>
+                            <input type="datetime-local" id="stopStartTimeInput" name="startTime" class="form-control" required />
                         </div>
                         <div class="col-md-6 mb-3">
-                            <label for="stopEndTimeInput" class="form-label fw-semibold">暫停結束時間 <span class="text-danger">*</span></label>
-                            <input type="datetime-local" id="stopEndTimeInput" class="form-control" required />
+                            <label for="stopEndTimeInput" class="form-label fw-semibold">暫停結束時間 <span class="text-danger" aria-hidden="true">*</span></label>
+                            <input type="datetime-local" id="stopEndTimeInput" name="endTime" class="form-control" required />
                         </div>
                     </div>
 
                     <div class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" id="stopIsEnabledInput" checked />
+                        <input class="form-check-input" type="checkbox" id="stopIsEnabledInput" name="isEnabled" checked />
                         <label class="form-check-label fw-semibold" for="stopIsEnabledInput">啟用暫停服務規則</label>
                     </div>
                 </div>
@@ -127,7 +129,6 @@
             const modalLabel = document.getElementById('stopIndustryModalLabel');
             const formEl = document.getElementById('stopIndustryForm');
             const formErrorEl = document.getElementById('stopIndustryFormError');
-            const editModeInput = document.getElementById('stopIndustryEditMode');
             const industryIdInput = document.getElementById('industryIdInput');
             const industryNameInput = document.getElementById('industryNameInput');
             const startTimeInput = document.getElementById('stopStartTimeInput');
@@ -142,7 +143,31 @@
                 statusEl.className = 'status-toast' + (type ? ' ' + type : '');
             }
 
+            function clearFieldErrors() {
+                formErrorEl.classList.add('d-none');
+                formErrorEl.textContent = '';
+                [startTimeInput, endTimeInput].forEach(el => {
+                    el.removeAttribute('aria-invalid');
+                    el.removeAttribute('aria-describedby');
+                    el.classList.remove('is-invalid');
+                });
+            }
+
+            function markFieldInvalid(inputEl, message) {
+                formErrorEl.textContent = message;
+                formErrorEl.classList.remove('d-none');
+                if (inputEl) {
+                    inputEl.setAttribute('aria-invalid', 'true');
+                    inputEl.setAttribute('aria-describedby', 'stopIndustryFormError');
+                    inputEl.classList.add('is-invalid');
+                    inputEl.focus();
+                }
+            }
+
             function getItemStatus(item) {
+                if (!item.isConfigured) {
+                    return { key: 'unconfigured', label: '未設定', badgeClass: 'badge-light text-dark border' };
+                }
                 if (!item.isEnabled) {
                     return { key: 'disabled', label: '已停用', badgeClass: 'badge-secondary' };
                 }
@@ -177,59 +202,78 @@
                 totalBadge.textContent = String(filtered.length);
 
                 if (filtered.length === 0) {
-                    tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">查無符合條件的站停業種資料。</td></tr>';
+                    const emptyMessage = allItems.length === 0
+                        ? '資料庫 industries 尚未建立啟用中的業種主檔資料。'
+                        : '查無符合條件的站停業種資料。';
+                    tableBody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">${emptyMessage}</td></tr>`;
                     return;
                 }
 
                 tableBody.innerHTML = '';
                 filtered.forEach(item => {
                     const st = getItemStatus(item);
-                    const toggleLabel = item.isEnabled ? '停用' : '啟用';
-                    const toggleClass = item.isEnabled ? 'btn-outline-warning' : 'btn-outline-success';
-
                     const tr = document.createElement('tr');
+
+                    const periodHtml = item.isConfigured
+                        ? `<div>起：${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.startTime))}</div>
+                           <div>迄：${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.endTime))}</div>`
+                        : '<span class="text-muted">尚未設定暫停期間</span>';
+
+                    const updatedAtHtml = item.isConfigured && item.updatedAt
+                        ? window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.updatedAt))
+                        : '-';
+
+                    let actionsHtml;
+                    if (item.isConfigured) {
+                        const toggleLabel = item.isEnabled ? '停用' : '啟用';
+                        const toggleClass = item.isEnabled ? 'btn-outline-warning' : 'btn-outline-success';
+                        actionsHtml = `
+                            <button type="button" class="btn ${toggleClass} btn-sm me-1 btn-toggle">${toggleLabel}</button>
+                            <button type="button" class="btn btn-outline-primary btn-sm me-1 btn-edit">編輯</button>
+                            <button type="button" class="btn btn-outline-danger btn-sm btn-delete">清除</button>
+                        `;
+                    } else {
+                        actionsHtml = `
+                            <button type="button" class="btn btn-gradient-danger btn-sm btn-edit">設定</button>
+                        `;
+                    }
+
                     tr.innerHTML = `
                         <td class="code-font fw-semibold">${window.mgrUtils.escapeHtml(item.industryId)}</td>
                         <td class="fw-semibold">${window.mgrUtils.escapeHtml(item.industryName)}</td>
-                        <td><label class="badge ${st.badgeClass}">${st.label}</label></td>
-                        <td class="small">
-                            <div>起：${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.startTime))}</div>
-                            <div>迄：${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.endTime))}</div>
-                        </td>
-                        <td class="small text-muted">${window.mgrUtils.escapeHtml(window.mgrUtils.formatDateTime(item.updatedAt))}</td>
-                        <td class="text-center">
-                            <button type="button" class="btn ${toggleClass} btn-sm me-1 btn-toggle">${toggleLabel}</button>
-                            <button type="button" class="btn btn-outline-primary btn-sm me-1 btn-edit">編輯</button>
-                            <button type="button" class="btn btn-outline-danger btn-sm btn-delete">刪除</button>
-                        </td>
+                        <td><span class="badge ${st.badgeClass}">${st.label}</span></td>
+                        <td class="small">${periodHtml}</td>
+                        <td class="small text-muted">${updatedAtHtml}</td>
+                        <td class="text-center">${actionsHtml}</td>
                     `;
 
-                    tr.querySelector('.btn-toggle').addEventListener('click', () => toggleEnabled(item));
+                    const toggleBtn = tr.querySelector('.btn-toggle');
+                    if (toggleBtn) {
+                        toggleBtn.addEventListener('click', () => toggleEnabled(item));
+                    }
                     tr.querySelector('.btn-edit').addEventListener('click', () => openModal(item));
-                    tr.querySelector('.btn-delete').addEventListener('click', () => deleteIndustry(item));
+                    const deleteBtn = tr.querySelector('.btn-delete');
+                    if (deleteBtn) {
+                        deleteBtn.addEventListener('click', () => clearIndustry(item));
+                    }
                     tableBody.appendChild(tr);
                 });
             }
 
-            function openModal(item = null) {
-                formErrorEl.classList.add('d-none');
-                if (item) {
-                    editModeInput.value = 'edit';
-                    modalLabel.textContent = `編輯站停業種：${item.industryId}`;
-                    industryIdInput.value = item.industryId || '';
-                    industryIdInput.readOnly = true;
-                    industryNameInput.value = item.industryName || '';
+            function openModal(item) {
+                clearFieldErrors();
+                const isConfigured = Boolean(item.isConfigured);
+                modalLabel.textContent = `${isConfigured ? '編輯' : '設定'}站停業種：${item.industryName}（${item.industryId}）`;
+                industryIdInput.value = item.industryId || '';
+                industryNameInput.value = item.industryName || '';
+
+                if (isConfigured) {
                     startTimeInput.value = window.mgrUtils.toLocalInputValue(item.startTime);
                     endTimeInput.value = window.mgrUtils.toLocalInputValue(item.endTime);
                     isEnabledInput.checked = item.isEnabled !== false;
                 } else {
                     const now = new Date();
                     const twoHoursLater = new Date(now.getTime() + 2 * 60 * 60 * 1000);
-                    editModeInput.value = 'create';
-                    modalLabel.textContent = '新增站停業種';
-                    industryIdInput.value = '';
-                    industryIdInput.readOnly = false;
-                    industryNameInput.value = '';
                     startTimeInput.value = window.mgrUtils.toLocalInputValue(now);
                     endTimeInput.value = window.mgrUtils.toLocalInputValue(twoHoursLater);
                     isEnabledInput.checked = true;
@@ -272,29 +316,41 @@
                     return;
                 }
 
-                setStatus(`業種「${item.industryName}」已${nextState ? '啟用' : '停用'}`, 'success');
+                setStatus(`業種「${item.industryName}（${item.industryId}）」已${nextState ? '啟用' : '停用'}`, 'success');
                 await loadStopIndustries();
             }
 
-            async function deleteIndustry(item) {
-                if (!confirm(`確定要刪除站停業種「${item.industryId}（${item.industryName}）」嗎？`)) {
+            async function clearIndustry(item) {
+                if (!confirm(`確定要清除業種「${item.industryName}（${item.industryId}）」的站停設定嗎？`)) {
                     return;
                 }
 
-                setStatus('刪除中...', '');
+                setStatus('清除設定中...', '');
                 const res = await window.mgrUtils.callJsonApi(`/api/stop-industry/${encodeURIComponent(item.industryId)}`, 'DELETE');
                 if (!res.ok) {
-                    setStatus('刪除失敗：' + res.message, 'error');
+                    setStatus('清除設定失敗：' + res.message, 'error');
                     return;
                 }
 
-                setStatus('站停業種設定已刪除', 'success');
+                setStatus(`業種「${item.industryName}（${item.industryId}）」站停設定已清除`, 'success');
                 await loadStopIndustries();
             }
+
+            [startTimeInput, endTimeInput].forEach(el => {
+                el.addEventListener('input', () => {
+                    el.removeAttribute('aria-invalid');
+                    el.removeAttribute('aria-describedby');
+                    el.classList.remove('is-invalid');
+                    if (startTimeInput.value && endTimeInput.value && new Date(endTimeInput.value) >= new Date(startTimeInput.value)) {
+                        formErrorEl.classList.add('d-none');
+                        formErrorEl.textContent = '';
+                    }
+                });
+            });
 
             formEl.addEventListener('submit', async (e) => {
                 e.preventDefault();
-                formErrorEl.classList.add('d-none');
+                clearFieldErrors();
 
                 const payload = {
                     industryId: industryIdInput.value.trim(),
@@ -304,26 +360,25 @@
                     endTime: endTimeInput.value
                 };
 
-                if (!payload.industryId || !payload.industryName) {
-                    formErrorEl.textContent = '請填寫業種代碼與業種名稱。';
-                    formErrorEl.classList.remove('d-none');
+                if (!payload.startTime) {
+                    markFieldInvalid(startTimeInput, '請填寫暫停開始時間。');
                     return;
                 }
 
-                if (!payload.startTime || !payload.endTime || new Date(payload.endTime) < new Date(payload.startTime)) {
-                    formErrorEl.textContent = '暫停結束時間不可早於開始時間。';
-                    formErrorEl.classList.remove('d-none');
+                if (!payload.endTime) {
+                    markFieldInvalid(endTimeInput, '請填寫暫停結束時間。');
                     return;
                 }
 
-                const isEdit = editModeInput.value === 'edit';
-                const url = isEdit
-                    ? `/api/stop-industry/${encodeURIComponent(payload.industryId)}`
-                    : '/api/stop-industry';
-                const method = isEdit ? 'PUT' : 'POST';
+                if (new Date(payload.endTime) < new Date(payload.startTime)) {
+                    markFieldInvalid(endTimeInput, '暫停結束時間不可早於開始時間。');
+                    return;
+                }
+
+                const url = `/api/stop-industry/${encodeURIComponent(payload.industryId)}`;
 
                 saveBtn.disabled = true;
-                const res = await window.mgrUtils.callJsonApi(url, method, payload);
+                const res = await window.mgrUtils.callJsonApi(url, 'PUT', payload);
                 saveBtn.disabled = false;
 
                 if (!res.ok) {
@@ -333,11 +388,10 @@
                 }
 
                 bootstrap.Modal.getOrCreateInstance(modalEl).hide();
-                setStatus(isEdit ? '站停業種設定已更新' : '站停業種設定已新增', 'success');
+                setStatus(`業種「${payload.industryName}（${payload.industryId}）」站停設定已儲存`, 'success');
                 await loadStopIndustries();
             });
 
-            document.getElementById('openCreateStopIndustryBtn').addEventListener('click', () => openModal(null));
             document.getElementById('reloadStopIndustryBtn').addEventListener('click', loadStopIndustries);
             keywordInput.addEventListener('input', renderTable);
             filterSelect.addEventListener('change', renderTable);

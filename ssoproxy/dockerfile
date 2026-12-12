@@ -15,17 +15,24 @@ COPY gd/ ./gd/
 COPY ssoproxy/ ./ssoproxy/
 RUN dotnet publish "ssoproxy/ssoproxy.csproj" -c Release -o /app/publish /p:UseAppHost=false
 
-# 部署階段：使用 Alpine 確保最小足跡
+# 部署階段：使用 Alpine 與非特權使用者確保最小權限與最小足跡
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS final
 WORKDIR /app
 COPY --from=build /app/publish .
 
-# 鎖定台灣時區 (GMT+8)
-RUN apk add --no-cache  icu-libs icu-data-full tzdata && \
+# 鎖定台灣時區 (GMT+8) 並授權非 root 使用者存取必要目錄
+RUN apk add --no-cache icu-libs icu-data-full tzdata && \
     cp /usr/share/zoneinfo/Asia/Taipei /etc/localtime && \
-    echo "Asia/Taipei" > /etc/timezone
-ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    echo "Asia/Taipei" > /etc/timezone && \
+    mkdir -p /app/logs /app/dp-keys && \
+    chown -R $APP_UID:$APP_UID /app /app/logs /app/dp-keys
+
+ENV ASPNETCORE_URLS=http://+:8080 \
+    DataProtection__KeyDirectory=/app/dp-keys \
+    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
     LC_ALL=en_US.UTF-8 \
     LANG=en_US.UTF-8
-EXPOSE 80
+
+EXPOSE 8080
+USER $APP_UID
 ENTRYPOINT ["dotnet", "ssoproxy.dll"]

@@ -1,5 +1,9 @@
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using gd.Extensions;
 using gd.Util;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using NLog;
 using NLog.Common;
 using NLog.Web;
@@ -7,6 +11,7 @@ using ssoproxy.Middleware;
 using ssoproxy.Proxy;
 using ssoproxy.Repository;
 using ssoproxy.Repository.Proxy;
+using ssoproxy.Services.Auth;
 using ssoproxy.Services.Proxy;
 using Yarp.ReverseProxy.Configuration;
 
@@ -16,10 +21,44 @@ if (Util.IsEmpty(containerName))
     containerName = "local";
 }
 
-var internalLogDir = Directory.Exists("/app/logs") ? "/app/logs" : Path.Combine(AppContext.BaseDirectory, "logs");
-
-Directory.CreateDirectory(internalLogDir);
+var internalLogDir = ResolveWritableLogDirectory();
 InternalLogger.LogFile = Path.Combine(internalLogDir, $"{containerName}-internal-nlog.{DateTimeUtil.FormatDateTime(DateTime.Now, "yyyyMMdd")}.log");
+
+static string ResolveWritableLogDirectory()
+{
+    var candidates = new[]
+    {
+        "/app/logs",
+        Path.Combine(AppContext.BaseDirectory, "logs"),
+        Path.Combine(Path.GetTempPath(), "ssoproxy-logs")
+    };
+
+    foreach (var candidate in candidates)
+    {
+        try
+        {
+            if (candidate == "/app/logs" && !Directory.Exists(candidate))
+            {
+                continue;
+            }
+
+            Directory.CreateDirectory(candidate);
+            var probeFile = Path.Combine(candidate, $".write-probe-{Guid.NewGuid():N}");
+            using (File.Create(probeFile))
+            {
+            }
+
+            File.Delete(probeFile);
+            return candidate;
+        }
+        catch
+        {
+            // 目錄不可寫入時退回下一個候選路徑
+        }
+    }
+
+    return Path.GetTempPath();
+}
 
 var logger = LogManager.Setup().LoadConfigurationFromFile("nlog.config").GetCurrentClassLogger();
 try
@@ -27,6 +66,12 @@ try
     logger.Info("******* Application starting *******");
 
     var builder = WebApplication.CreateBuilder(args);
+
+    // 關閉 Kestrel Server 標頭，避免洩露伺服器版本指紋
+    builder.WebHost.ConfigureKestrel(options =>
+    {
+        options.AddServerHeader = false;
+    });
 
     // 配置結構化 JSON Log
     builder.Logging.ClearProviders();
@@ -41,6 +86,67 @@ try
 
     // Add services to the container.
     builder.Services.AddControllersWithViews();
+    builder.Services.AddAntiforgery(options =>
+    {
+        options.Cookie.Name = "sso_antiforgery";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.HeaderName = "X-CSRF-TOKEN";
+
+        var requireSecureCookie = builder.Configuration.GetValue<bool?>("Security:RequireSecureCookie");
+        options.Cookie.SecurePolicy = requireSecureCookie switch
+        {
+            true => CookieSecurePolicy.Always,
+            false => CookieSecurePolicy.SameAsRequest,
+            null => builder.Environment.IsDevelopment()
+                ? CookieSecurePolicy.SameAsRequest
+                : CookieSecurePolicy.Always
+        };
+    });
+
+    // 配置 Data Protection 金鑰存放與選擇性憑證靜態加密
+    var configuredKeyDir = builder.Configuration["DataProtection:KeyDirectory"];
+    var dataProtectionKeyDir = !Util.IsEmpty(configuredKeyDir)
+        ? configuredKeyDir!
+        : Directory.Exists("/app/dp-keys")
+            ? "/app/dp-keys"
+            : Path.Combine(AppContext.BaseDirectory, "dp-keys");
+    Directory.CreateDirectory(dataProtectionKeyDir);
+
+    var dataProtectionBuilder = builder.Services
+        .AddDataProtection()
+        .SetApplicationName("ssoproxy")
+        .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeyDir));
+
+    var dpCertPath = builder.Configuration["DataProtection:CertificatePath"];
+    if (!Util.IsEmpty(dpCertPath))
+    {
+        var dpCertPassword = builder.Configuration["DataProtection:CertificatePassword"];
+        var dpCert = X509CertificateLoader.LoadPkcs12FromFile(dpCertPath!, dpCertPassword);
+        dataProtectionBuilder.ProtectKeysWithCertificate(dpCert);
+    }
+
+    // 配置反向代理 ForwardedHeaders（僅信任設定檔中明確列舉之代理主機，以正確辨識 X-Forwarded-Proto）
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        var trustedProxies = builder.Configuration.GetSection("Security:TrustedProxies").Get<string[]>() ?? Array.Empty<string>();
+        foreach (var proxyIp in trustedProxies)
+        {
+            if (IPAddress.TryParse(proxyIp, out var parsedIp))
+            {
+                options.KnownProxies.Add(parsedIp);
+            }
+        }
+    });
+
+    // 配置 HSTS（正式環境或啟用 HTTPS 強制模式時套用）
+    builder.Services.AddHsts(options =>
+    {
+        options.MaxAge = TimeSpan.FromDays(365);
+        options.IncludeSubDomains = true;
+        options.Preload = true;
+    });
 
     // 註冊 HttpClient factory，供其他需要注入 HttpClient 的服務使用
     builder.Services.AddHttpClient();
@@ -68,6 +174,7 @@ try
     builder.Services.AddSingleton<ssoproxy.Services.Auth.IPathValidatorService, ssoproxy.Services.Auth.PathValidatorService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ILoginService, ssoproxy.Services.Auth.LoginService>();
     builder.Services.AddSingleton<ssoproxy.Services.Auth.ITokenService, ssoproxy.Services.Auth.TokenService>();
+    builder.Services.AddSingleton<ssoproxy.Services.Auth.ICaptchaService, ssoproxy.Services.Auth.CaptchaService>();
 
     // 5. 註冊 YARP 動態組態提供者與初始化服務（啟動後由 DB 載入並同步寫入 Redis）
     var dynamicProxyConfigProvider = new DynamicProxyConfigProvider();
@@ -77,6 +184,9 @@ try
     builder.Services.AddReverseProxy();
 
     var app = builder.Build();
+
+    // Fail-Fast 啟動檢核：確認 Jwe:Secret 已正確配置且強度足夠（>= 256-bit），避免延遲到執行期才報錯
+    _ = app.Services.GetRequiredService<ITokenService>();
 
     try
     {
@@ -90,8 +200,26 @@ try
 
     logger.Info("Application startup");
 
-    // 靜態檔案支援 (放行 CSS/JS 等靜態資源載入)
+    // 優先處理受信任反向代理轉傳的 X-Forwarded-Proto / X-Forwarded-For，使 Request.IsHttps 生效
+    app.UseForwardedHeaders();
+
+    // 統一補齊 HTTP 安全回應標頭並移除伺服器指紋
+    app.UseMiddleware<SecurityHeadersMiddleware>();
+
+    // 正式環境或顯式啟用時強制套用 HSTS 與 HTTPS 重導向
+    var enableHttpsEnforcement = app.Configuration.GetValue<bool?>("Security:EnableHttpsEnforcement")
+        ?? !app.Environment.IsDevelopment();
+    if (enableHttpsEnforcement)
+    {
+        app.UseHsts();
+        app.UseHttpsRedirection();
+    }
+
+    // 靜態檔案支援（須位於 UseRouting 之前，避免 YARP catch-all 路由先命中導致本機 CSS/JS 被轉發至後端）
     app.UseStaticFiles();
+
+    // 顯式啟用路由匹配，確保 StaticFiles 先行處理本機靜態資源
+    app.UseRouting();
 
     // 6. 建立統一安全過濾器，先攔截可疑的 URL / Header / Query / Form 輸入，再執行身份驗證
     app.UseMiddleware<SecurityFilterMiddleware>();

@@ -12,10 +12,10 @@ _Last updated: 2026-11-29_
 - No decisions logged yet.
 
 ## Notes
-- No notes logged yet.
+- New feature: add debug log [ssoproxy/Services/Auth/LoginService.cs]
 
 ## Key files
-- No key files logged yet.
+- `ssoproxy/Services/Auth/LoginService.cs`
 
 ## Open questions
 - None logged yet.

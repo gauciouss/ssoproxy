@@ -20,9 +20,12 @@ WORKDIR /app
 
 RUN apk add --no-cache icu-libs icu-data-full tzdata && \
     cp /usr/share/zoneinfo/Asia/Taipei /etc/localtime && \
-    echo "Asia/Taipei" > /etc/timezone
+    echo "Asia/Taipei" > /etc/timezone && \
+    mkdir -p /app/logs && \
+    chown -R $APP_UID:$APP_UID /app /app/logs
 
 COPY --from=build /app/publish .
+RUN chown -R $APP_UID:$APP_UID /app
 
 ENV ASPNETCORE_URLS=http://+:8080 \
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
@@ -30,4 +33,5 @@ ENV ASPNETCORE_URLS=http://+:8080 \
     LANG=en_US.UTF-8
 EXPOSE 8080
 
+USER $APP_UID
 ENTRYPOINT ["dotnet", "ssoproxymgr.dll"]

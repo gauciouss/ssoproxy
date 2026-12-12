@@ -156,7 +156,7 @@
                 document.getElementById('statTotalBulletins').textContent = `資料庫公告總筆數：${bulletin.totalCount}`;
 
                 document.getElementById('statActiveStopIndustries').textContent = `${stopIndustry.activeCount} 項`;
-                document.getElementById('statTotalStopIndustries').textContent = `站停設定總筆數：${stopIndustry.totalCount}`;
+                document.getElementById('statTotalStopIndustries').textContent = `已設定：${stopIndustry.configuredCount ?? stopIndustry.totalCount} / ${stopIndustry.totalCount} 業種`;
 
                 const activeBulletins = Array.isArray(bulletin.activeItems) ? bulletin.activeItems : [];
                 if (activeBulletins.length === 0) {

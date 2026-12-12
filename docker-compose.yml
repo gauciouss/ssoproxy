@@ -4,6 +4,7 @@ networks:
     ipam:
       config:
         - subnet: 172.31.254.0/24
+          ip_range: 172.31.254.128/25
 
 services:
   sso-poc-nginx:
@@ -30,10 +31,18 @@ services:
     container_name: sso-poc-proxy-1
     restart: always
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      ASPNETCORE_URLS: http://+:80
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_URLS: http://+:8080
       SSOPROXY_CONTAINER_NAME: sso-poc-proxy-1
-      SsoCookieDomain: .gd.com
+      AllowedHosts: ${ALLOWED_HOSTS:-localhost;127.0.0.1;*.gd.com;sso-poc-proxy1;sso-poc-proxy2;sso-poc-proxy-1;sso-poc-proxy-2;sso_proxy_pool}
+      DataProtection__KeyDirectory: /app/dp-keys
+      Security__RequireSecureCookie: ${REQUIRE_SECURE_COOKIE:-false}
+      Security__EnableHttpsEnforcement: ${ENABLE_HTTPS_ENFORCEMENT:-false}
+      Security__UseHostPrefixCookie: ${USE_HOST_PREFIX_COOKIE:-false}
+      SsoCookieDomain: ${SSO_COOKIE_DOMAIN:-}
+      BypassIP: ${BYPASS_IP:-127.0.0.1,172.31.254.8}
+      Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
+      Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
@@ -44,7 +53,7 @@ services:
       - ./ssoproxy/appSettings.json:/app/appsettings.json
       - ./ssoproxy/nlog.config:/app/nlog.config
       - ./ssoproxy/Views:/app/Views
-      - ./ssoproxy/keys:/root/.aspnet/DataProtection-Keys
+      - ssoproxy-dp-keys:/app/dp-keys
     depends_on:
       sso-poc-sentinel1:
         condition: service_started
@@ -56,7 +65,7 @@ services:
       sso-poc-secure-net:
         ipv4_address: 172.31.254.11
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/health || exit 1"]
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/health || exit 1" ]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -69,10 +78,18 @@ services:
     container_name: sso-poc-proxy-2
     restart: always
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      ASPNETCORE_URLS: http://+:80
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_URLS: http://+:8080
       SSOPROXY_CONTAINER_NAME: sso-poc-proxy-2
-      SsoCookieDomain: .gd.com
+      AllowedHosts: ${ALLOWED_HOSTS:-localhost;127.0.0.1;*.gd.com;sso-poc-proxy1;sso-poc-proxy2;sso-poc-proxy-1;sso-poc-proxy-2;sso_proxy_pool}
+      DataProtection__KeyDirectory: /app/dp-keys
+      Security__RequireSecureCookie: ${REQUIRE_SECURE_COOKIE:-false}
+      Security__EnableHttpsEnforcement: ${ENABLE_HTTPS_ENFORCEMENT:-false}
+      Security__UseHostPrefixCookie: ${USE_HOST_PREFIX_COOKIE:-false}
+      SsoCookieDomain: ${SSO_COOKIE_DOMAIN:-}
+      BypassIP: ${BYPASS_IP:-127.0.0.1,172.31.254.8}
+      Jwe__Secret: ${JWE_SECRET:?JWE_SECRET must be set (>= 32 bytes)}
+      Jwe__KeyId: ${JWE_KEY_ID:-v1}
       SsoWhitelist: '["^/target-web/health$"]'
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
@@ -83,7 +100,7 @@ services:
       - ./ssoproxy/appSettings.json:/app/appsettings.json
       - ./ssoproxy/nlog.config:/app/nlog.config
       - ./ssoproxy/Views:/app/Views
-      - ./ssoproxy/keys:/root/.aspnet/DataProtection-Keys
+      - ssoproxy-dp-keys:/app/dp-keys
     depends_on:
       sso-poc-sentinel1:
         condition: service_started
@@ -95,7 +112,7 @@ services:
       sso-poc-secure-net:
         ipv4_address: 172.31.254.12
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/health || exit 1"]
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/health || exit 1" ]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -110,12 +127,13 @@ services:
     ports:
       - "5001:8080"
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       ASPNETCORE_URLS: http://+:8080
       SSOPROXY_CONTAINER_NAME: sso-poc-mgr
       ManagerAuth__Username: ${MGR_USERNAME}
       ManagerAuth__Password: ${MGR_PASSWORD}
-      SsoproxyApiBaseUrl: http://sso-poc-proxy-1:80
+      SsoproxyApiBaseUrl: http://sso-poc-proxy-1:8080
+      SsoproxyPublishBaseUrls: http://sso-poc-proxy-1:8080,http://sso-poc-proxy-2:8080
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
     volumes:
@@ -130,7 +148,8 @@ services:
       # sso-poc-mssql-init:
       #   condition: service_completed_successfully
     networks:
-      - sso-poc-secure-net
+      sso-poc-secure-net:
+        ipv4_address: 172.31.254.8
 
   sso-poc-redis-master:
     image: redis:7.2-alpine
@@ -157,8 +176,7 @@ services:
     container_name: sso-poc-sentinel-1
     restart: always
     command: >-
-      sh -c "cp /usr/local/etc/redis/sentinel.conf /data/sentinel.conf &&
-      redis-server /data/sentinel.conf --sentinel"
+      sh -c "cp /usr/local/etc/redis/sentinel.conf /data/sentinel.conf && redis-server /data/sentinel.conf --sentinel"
     volumes:
       - ./redis-config:/usr/local/etc/redis
     depends_on:
@@ -173,8 +191,7 @@ services:
     container_name: sso-poc-sentinel-2
     restart: always
     command: >-
-      sh -c "cp /usr/local/etc/redis/sentinel.conf /data/sentinel.conf &&
-      redis-server /data/sentinel.conf --sentinel"
+      sh -c "cp /usr/local/etc/redis/sentinel.conf /data/sentinel.conf && redis-server /data/sentinel.conf --sentinel"
     volumes:
       - ./redis-config:/usr/local/etc/redis
     depends_on:
@@ -245,5 +262,31 @@ services:
     networks:
       - sso-poc-secure-net
 
+  etreasury:
+    build:
+      context: ./target-web3
+      dockerfile: Dockerfile
+    image: etreasury:latest
+    container_name: etreasury
+    restart: always
+    ports:
+      - "9092:80"
+    environment:
+      NODE_ENV: production
+      HOST: 127.0.0.1
+      PORT: 3000
+      NUXT_SSO_PROXY_BASE_URL: http://sso-poc-proxy-1:8080
+      NUXT_PUBLIC_SSO_AUTH_ME_PATH: /api/auth/me
+      NUXT_PUBLIC_SSO_LOGIN_PATH: /Home/SsoLogin
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:80/etreasury/api/session/check || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - sso-poc-secure-net
+
 volumes:
   mssql-data:
+  ssoproxy-dp-keys:

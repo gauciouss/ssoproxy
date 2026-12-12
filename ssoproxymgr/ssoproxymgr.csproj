@@ -16,7 +16,7 @@
   
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageReference Include="NLog.Web.AspNetCore" Version="6.3.0" />
   </ItemGroup>
 </Project>

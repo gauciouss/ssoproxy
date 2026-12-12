@@ -1,27 +1,34 @@
+using gd.Core;
 using gd.Util;
 using Microsoft.AspNetCore.Mvc;
 using NLog;
+using ssoproxy.Filters;
 using ssoproxy.Models;
 using ssoproxy.Repository.Proxy;
+using ssoproxy.Services.Auth;
 using ssoproxy.Services.Proxy;
 
 namespace ssoproxy.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[TypeFilter(typeof(BypassIpFilter))]
 public class MgrController : ControllerBase
 {
     private readonly IReverseProxyConfigDao _configDao;
     private readonly IReverseProxyConfigService _reverseProxyConfigService;
+    private readonly ITokenService _tokenService;
 
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public MgrController(
         IReverseProxyConfigDao configDao,
-        IReverseProxyConfigService reverseProxyConfigService)
+        IReverseProxyConfigService reverseProxyConfigService,
+        ITokenService tokenService)
     {
         _configDao = configDao;
         _reverseProxyConfigService = reverseProxyConfigService;
+        _tokenService = tokenService;
     }
 
     /// <summary>    
@@ -137,11 +144,142 @@ public class MgrController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new ReverseProxyPublishResponse
+            var traceId = HttpContext?.TraceIdentifier;
+            _logger.Error(ex, p.StopLog("[MGR_PUBLISH_ERROR] Failed to publish reverse proxy settings. TraceId={TraceId}"), traceId);
+            return StatusCode(StatusCodes.Status500InternalServerError, new ReverseProxyPublishResponse
             {
                 Success = false,
-                Message = ex.Message
+                Message = "發布反向代理設定時發生內部錯誤，請提供 TraceId 聯繫系統管理員。",
+                TraceId = traceId
             });
+        }
+    }
+
+    /// <summary>
+    /// 分頁查詢目前線上所有有效 idno 的 Token 清單，可依 idno 關鍵字篩選。
+    /// </summary>
+    [HttpGet("tokens")]
+    public async Task<ResponseEntity> GetOnlineTokens(
+        [FromQuery] string? idno = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 100)
+    {
+        var profiler = new Profiler(nameof(MgrController));
+        var inputParams = new { Method = nameof(GetOnlineTokens), Idno = idno, Page = page, PageSize = pageSize };
+        _logger.Trace(profiler.StartLog("Querying online tokens. Input: {@Input}"), inputParams);
+
+        try
+        {
+            var result = await _tokenService.GetOnlineIdnosAsync(idno, page, pageSize);
+            profiler.Stop();
+            var response = new ResponseEntity(result, GDExCode.Success, profiler.ExecutionTime);
+            _logger.Info(profiler.StopLog("Queried online tokens. Input: {@Input}, OutputCount: {Count}"), inputParams, result.Items.Count);
+            return response;
+        }
+        catch (GDException ex)
+        {
+            profiler.Stop();
+            var errorCode = !Util.IsEmpty(ex.ErrorCode)
+                ? ex.ErrorCode!
+                : ex.ExceptionCode?.Code ?? GDExCode.UnknownError.Code;
+            _logger.Error(ex, profiler.StopLog("Failed to query online tokens. Input: {@Input}"), inputParams);
+            return new ResponseEntity(null, errorCode, ex.Message, profiler.ExecutionTime);
+        }
+        catch (Exception ex)
+        {
+            profiler.Stop();
+            _logger.Error(ex, profiler.StopLog("Unexpected error while querying online tokens. Input: {@Input}"), inputParams);
+            return new ResponseEntity(null, GDExCode.InternalServerError, profiler.ExecutionTime);
+        }
+    }
+
+    /// <summary>
+    /// 強制將指定 idno 的所有有效 Token 設為過期失效。
+    /// </summary>
+    [HttpPost("tokens/revoke-idno")]
+    public async Task<ResponseEntity> RevokeIdnoTokens([FromBody] RevokeIdnoRequest? request)
+    {
+        var profiler = new Profiler(nameof(MgrController));
+        var inputParams = new { Method = nameof(RevokeIdnoTokens), Request = request };
+        _logger.Trace(profiler.StartLog("Revoking tokens by idno. Input: {@Input}"), inputParams);
+
+        try
+        {
+            if (request is null || Util.IsEmpty(request.Idno))
+            {
+                profiler.Stop();
+                var invalidResponse = new ResponseEntity(null, GDExCode.InvalidInput, profiler.ExecutionTime);
+                _logger.Warn(profiler.StopLog("Invalid revoke-idno request. Input: {@Input}, Output: {@Output}"), inputParams, invalidResponse);
+                return invalidResponse;
+            }
+
+            var result = await _tokenService.RevokeTokensByIdnoAsync(request.Idno);
+            profiler.Stop();
+            var response = new ResponseEntity(result, GDExCode.Success, profiler.ExecutionTime);
+            _logger.Info(profiler.StopLog("Revoked tokens by idno. Input: {@Input}, Output: {@Output}"), inputParams, response);
+            return response;
+        }
+        catch (GDException ex)
+        {
+            profiler.Stop();
+            var errorCode = !Util.IsEmpty(ex.ErrorCode)
+                ? ex.ErrorCode!
+                : ex.ExceptionCode?.Code ?? GDExCode.UnknownError.Code;
+            _logger.Error(ex, profiler.StopLog("Failed to revoke tokens by idno. Input: {@Input}"), inputParams);
+            return new ResponseEntity(null, errorCode, ex.Message, profiler.ExecutionTime);
+        }
+        catch (Exception ex)
+        {
+            profiler.Stop();
+            _logger.Error(ex, profiler.StopLog("Unexpected error while revoking tokens by idno. Input: {@Input}"), inputParams);
+            return new ResponseEntity(null, GDExCode.InternalServerError, profiler.ExecutionTime);
+        }
+    }
+
+    /// <summary>
+    /// 強制將單筆指定 Token 設為過期失效。
+    /// </summary>
+    [HttpPost("tokens/revoke-token")]
+    public async Task<ResponseEntity> RevokeSingleToken([FromBody] RevokeTokenRequest? request)
+    {
+        var profiler = new Profiler(nameof(MgrController));
+        var inputParams = new { Method = nameof(RevokeSingleToken), Request = request };
+        _logger.Trace(profiler.StartLog("Revoking single token. Input: {@Input}"), inputParams);
+
+        try
+        {
+            var targetTokenOrId = !Util.IsEmpty(request?.TokenId)
+                ? request!.TokenId
+                : request?.Token;
+
+            if (request is null || Util.IsEmpty(targetTokenOrId))
+            {
+                profiler.Stop();
+                var invalidResponse = new ResponseEntity(null, GDExCode.InvalidInput, profiler.ExecutionTime);
+                _logger.Warn(profiler.StopLog("Invalid revoke-token request. Input: {@Input}, Output: {@Output}"), inputParams, invalidResponse);
+                return invalidResponse;
+            }
+
+            var result = await _tokenService.RevokeSingleTokenAsync(targetTokenOrId!);
+            profiler.Stop();
+            var response = new ResponseEntity(result, GDExCode.Success, profiler.ExecutionTime);
+            _logger.Info(profiler.StopLog("Revoked single token. Input: {@Input}, Output: {@Output}"), inputParams, response);
+            return response;
+        }
+        catch (GDException ex)
+        {
+            profiler.Stop();
+            var errorCode = !Util.IsEmpty(ex.ErrorCode)
+                ? ex.ErrorCode!
+                : ex.ExceptionCode?.Code ?? GDExCode.UnknownError.Code;
+            _logger.Error(ex, profiler.StopLog("Failed to revoke single token. Input: {@Input}"), inputParams);
+            return new ResponseEntity(null, errorCode, ex.Message, profiler.ExecutionTime);
+        }
+        catch (Exception ex)
+        {
+            profiler.Stop();
+            _logger.Error(ex, profiler.StopLog("Unexpected error while revoking single token. Input: {@Input}"), inputParams);
+            return new ResponseEntity(null, GDExCode.InternalServerError, profiler.ExecutionTime);
         }
     }
 }
