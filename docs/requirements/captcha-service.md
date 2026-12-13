@@ -3,7 +3,7 @@
 > **Feature Slug：** `captcha-service`  
 > **版本 / 日期：** `v1.0` / `2026-12-12`  
 > **影響模組：** `captchaservice`（新增）、`captchaservice.Tests`（新增）、`ssoproxy`、`ssoproxy.Tests`、`f5-config`、`docker-compose.yml`  
-> **狀態：** `審核中 (Review)`  
+> **狀態：** `已定案 (Approved)`  
 > **關聯文件：**
 > - SA：[../sa/captcha-service-sa.md](../sa/captcha-service-sa.md)
 > - SD：[../sd/captcha-service-sd.md](../sd/captcha-service-sd.md)

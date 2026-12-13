@@ -46,7 +46,7 @@
 | Feature Slug | 功能名稱 | 需求 (PRD) | 系統分析 (SA) | 系統設計 (SD) | 測試案例 (Test Cases) | 狀態 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `token-management` | Token 管理 | [requirements](./requirements/token-management.md) | [sa](./sa/token-management-sa.md) | [sd](./sd/token-management-sd.md) | [test-cases](./testing/token-management-test-cases.md) | 已實作 |
-| `captcha-service` | 獨立圖形驗證碼服務 | [requirements](./requirements/captcha-service.md) | [sa](./sa/captcha-service-sa.md) | [sd](./sd/captcha-service-sd.md) | [test-cases](./testing/captcha-service-test-cases.md) | 審核中 |
+| `captcha-service` | 獨立圖形驗證碼服務 | [requirements](./requirements/captcha-service.md) | [sa](./sa/captcha-service-sa.md) | [sd](./sd/captcha-service-sd.md) | [test-cases](./testing/captcha-service-test-cases.md) | 已實作 |
 
 ---
 

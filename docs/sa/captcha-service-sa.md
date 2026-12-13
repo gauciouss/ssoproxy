@@ -2,7 +2,7 @@
 
 > **Feature Slug：** `captcha-service`  
 > **版本 / 日期：** `v1.0` / `2026-12-12`  
-> **狀態：** `審核中 (Review)`  
+> **狀態：** `已定案 (Approved)`  
 > **對應需求：** [../requirements/captcha-service.md](../requirements/captcha-service.md)  
 > **關聯文件：**
 > - SD：[../sd/captcha-service-sd.md](../sd/captcha-service-sd.md)
