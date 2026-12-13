@@ -155,4 +155,22 @@ docker-compose logs -f
 
 Currently, the workspace validates system correctness through comprehensive end-to-end integration testing in the local Docker environment:
 * **Manual Verification**: Run `docker-compose up`, append hosts mapping to `/etc/hosts` (`127.0.0.1 test1.gd.com test2.gd.com`), navigate to `http://test1.gd.com:9999/`. Ensure unauthorized sessions are safely captured and routed to the login page, and authorized sessions pass with injected header elements correctly.
-* **Unit Testing Guideline (Future Expansion)**: If adding automated unit/integration test suites, place them in a separate project named `ssoproxy.Tests` or `gd.Tests` mapping namespaces. Always test both bypass routing policies (Regex check) and cryptography-bound token decryptions using xUnit and Moq.
+* **Unit Testing Guideline**: Automated unit test suites live in `ssoproxy.Tests` (.NET xUnit + Moq) and `target-web3/tests` (Vitest). Always test bypass routing policies (Regex check), cryptography-bound token decryptions, business rule exceptions (`GDException`), and boundary conditions. See `.agents/rules/testing.md` for full testing rules.
+
+---
+
+## 6. Documentation Index & Spec-Driven Workflow
+
+Detailed lifecycle documents are intentionally separated out of `GEMINI.md` (to stay within context budgets) and organized by role under `docs/`. Consult `docs/README.md` or use the `.agents/skills/doc-driven-dev/SKILL.md` workflow when planning or implementing features:
+
+| Document Type | Location | Naming Convention | Purpose |
+| :--- | :--- | :--- | :--- |
+| **System Architecture SSOT** | `DESIGN.md`, `CODING_GUIDELINE.md` | Fixed root files | Global layer boundaries, coding standards, Redis/logging conventions |
+| **Functional Requirements (PRD)** | `docs/requirements/` | `<feature-slug>.md` | Goals, scope, user stories (`REQ-xx`), acceptance criteria (`AC-xx`) |
+| **System Analysis (SA)** | `docs/sa/` | `<feature-slug>-sa.md` | System boundaries, use cases (`UC-xx`), state machines, business rules (`BR-xx`), NFRs |
+| **System Design (SD)** | `docs/sd/` | `<feature-slug>-sd.md` | Module layout, DB/Redis schema (`DATA-xx`), API contracts (`API-xx`), sequence diagrams, `GDExCode` errors |
+| **Test Plan & Test Cases** | `docs/testing/` | `<feature-slug>-test-cases.md` | Traceable unit/integration test cases (`TC-xx`) mapped to `REQ-xx`/`BR-xx` and test code paths |
+| **Architecture Decisions (ADR)** | `docs/adr/` | `NNNN-<decision-slug>.md` | Major architectural trade-offs and technical decisions |
+
+* Before implementing a feature, check the corresponding files in `docs/requirements/`, `docs/sa/`, `docs/sd/`, and `docs/testing/` for that `<feature-slug>`.
+* Keep `GEMINI.md` concise; never paste full PRD/SA/SD specs into `GEMINI.md`.

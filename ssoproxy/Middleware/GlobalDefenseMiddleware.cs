@@ -53,12 +53,6 @@ namespace ssoproxy.Middleware
         /// 邏輯說明：檢查請求是否符合免驗證條件，若不符合則驗證 Token
         /// </summary>
         /// <param name="context"></param>
-<<<<<<< HEAD
-        /// <returns></returns> <summary>
-        /// </summary>
-        /// <param name="context"></param>
-=======
->>>>>>> nuxt4切版測試
         /// <returns></returns>
         public async Task InvokeAsync(HttpContext context)
         {

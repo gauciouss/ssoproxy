@@ -17,5 +17,6 @@ namespace ssoproxy.Core
 
         public static readonly GDExCode MissingCredentials = new("SSO-007", "帳號或密碼為空，請輸入有效的帳號與密碼");
 
+        public static readonly GDExCode CaptchaServiceUnavailable = new("SSO-008", "驗證碼服務暫時無法使用，請稍後再試");
     }
 }

@@ -1,6 +1,8 @@
 @{
     ViewData["Title"] = "SSO 統一登入";
-    var captchaErrorMessage = ViewData["CaptchaErrorMessage"] as string;
+    var captchaEndpoint = ViewData["CaptchaEndpoint"] as string ?? "/captcha/api/v1/challenges";
+    var captchaAppId = ViewData["CaptchaAppId"] as string ?? "ssoproxy";
+    var captchaScene = ViewData["CaptchaScene"] as string ?? "login";
 }
 
 <div class="container d-flex justify-content-center align-items-center" style="min-height: 75vh;">
@@ -47,15 +49,24 @@
                         <input type="text" class="form-control bg-light" id="captchaInput" name="captchaInput" placeholder="輸入驗證碼" required autocomplete="off" maxlength="8">
                     </div>
                     <div class="col-6 text-end">
-                        <img id="captchaImage" src="@ViewData["CaptchaImageDataUrl"]" width="140" height="46" class="border rounded bg-white" style="cursor: pointer;" alt="圖形驗證碼" title="點擊重新整理驗證碼" />
+                        <img id="captchaImage"
+                             width="160"
+                             height="52"
+                             class="border rounded bg-white"
+                             style="cursor: pointer;"
+                             alt="圖形驗證碼"
+                             title="點擊重新整理驗證碼"
+                             data-captcha-endpoint="@captchaEndpoint"
+                             data-captcha-app-id="@captchaAppId"
+                             data-captcha-scene="@captchaScene" />
                     </div>
                 </div>
                 <div class="form-text text-muted small mt-1">看不清楚？點擊驗證碼圖片可重新產生。</div>
-                <div id="captchaError" class="text-danger small mt-1 @(string.IsNullOrEmpty(captchaErrorMessage) ? "d-none" : "")">@captchaErrorMessage</div>
+                <div id="captchaError" class="text-danger small mt-1 d-none"></div>
             </div>
 
             <!-- 隱藏欄位，僅傳送不透明識別碼與返回路徑 -->
-            <input type="hidden" id="captchaId" name="captchaId" value="@ViewData["CaptchaId"]" />
+            <input type="hidden" id="captchaId" name="captchaId" value="" />
             <input type="hidden" name="returnUrl" value="@ViewData["ReturnUrl"]" />
 
             <!-- 提交按鈕 -->

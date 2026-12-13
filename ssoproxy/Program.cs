@@ -150,6 +150,14 @@ try
 
     // 註冊 HttpClient factory，供其他需要注入 HttpClient 的服務使用
     builder.Services.AddHttpClient();
+    builder.Services.AddHttpClient(CaptchaServiceProxy.HttpClientName, client =>
+    {
+        var timeoutSeconds = Math.Clamp(
+            builder.Configuration.GetValue<int?>("CaptchaService:TimeoutSeconds") ?? 3,
+            1,
+            30);
+        client.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
+    });
 
     // 2. 一行程式碼動態掃描並註冊該命名空間下所有的 Service 類別
     var namespacesToScan = new[] { "ssoproxy.Services", "ssoproxy.Proxy", "ssoproxy.Repository" }; // 這裡可以加入更多命名空間

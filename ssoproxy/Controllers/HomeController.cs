@@ -45,47 +45,25 @@ public class HomeController : Controller
 
     [HttpGet("/Home/SsoLogin")]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
-    public async Task<IActionResult> SsoLogin(string? returnUrl)
+    public IActionResult SsoLogin(string? returnUrl)
     {
         ViewData["ReturnUrl"] = NormalizeReturnUrl(returnUrl);
 
-        try
-        {
-            var challenge = await _captchaService.GenerateAsync();
-            ViewData["CaptchaId"] = challenge.CaptchaId;
-            ViewData["CaptchaImageDataUrl"] = challenge.ImageDataUrl;
-        }
-        catch (GDException ex)
-        {
-            _logger.Warn(ex, "[SSO_CAPTCHA_UNAVAILABLE] Unable to generate CAPTCHA challenge for SsoLogin page.");
-            ViewData["CaptchaErrorMessage"] = "驗證碼服務暫時無法使用，請稍後重試。";
-        }
+        var publicGeneratePath = _configuration["CaptchaService:PublicGeneratePath"];
+        var appId = _configuration["CaptchaService:AppId"];
+        var scene = _configuration["CaptchaService:Scene"];
+
+        ViewData["CaptchaEndpoint"] = StringUtil.IsNullOrWhiteSpace(publicGeneratePath)
+            ? "/captcha/api/v1/challenges"
+            : publicGeneratePath!.Trim();
+        ViewData["CaptchaAppId"] = StringUtil.IsNullOrWhiteSpace(appId)
+            ? "ssoproxy"
+            : appId!.Trim();
+        ViewData["CaptchaScene"] = StringUtil.IsNullOrWhiteSpace(scene)
+            ? "login"
+            : scene!.Trim();
 
         return View();
-    }
-
-    [HttpGet("/Home/Captcha")]
-    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
-    public async Task<IActionResult> Captcha()
-    {
-        try
-        {
-            var challenge = await _captchaService.GenerateAsync();
-            return Ok(new
-            {
-                captchaId = challenge.CaptchaId,
-                imageDataUrl = challenge.ImageDataUrl,
-                expiresInSeconds = challenge.ExpiresInSeconds
-            });
-        }
-        catch (GDException ex)
-        {
-            _logger.Warn(ex, "[SSO_CAPTCHA_UNAVAILABLE] Unable to refresh CAPTCHA challenge.");
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
-            {
-                error = "驗證碼服務暫時無法使用，請稍後再試。"
-            });
-        }
     }
 
 

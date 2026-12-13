@@ -73,7 +73,7 @@ public class A01OpenRedirectAndCsrfTests
     {
         var controller = CreateHomeController();
 
-        var loginView = Assert.IsType<ViewResult>(await controller.SsoLogin(maliciousReturnUrl));
+        var loginView = Assert.IsType<ViewResult>(controller.SsoLogin(maliciousReturnUrl));
         Assert.Equal("/", loginView.ViewData["ReturnUrl"]);
 
         var submitRedirect = Assert.IsType<RedirectResult>(
@@ -299,10 +299,7 @@ public class A01OpenRedirectAndCsrfTests
 
     private sealed class AlwaysValidCaptchaService : ICaptchaService
     {
-        public Task<CaptchaChallenge> GenerateAsync()
-            => Task.FromResult(new CaptchaChallenge("0123456789abcdef0123456789abcdef", [], "data:image/png;base64,", 180));
-
-        public Task<bool> ValidateAsync(string? captchaId, string? userInput)
+        public Task<bool> ValidateAsync(string? captchaId, string? userInput, CancellationToken ct = default)
             => Task.FromResult(true);
     }
 
