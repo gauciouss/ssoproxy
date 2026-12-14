@@ -334,7 +334,7 @@ EXEC sys.sp_addextendedproperty @name = N'MS_Description',
 
 EXEC sys.sp_addextendedproperty @name = N'MS_Description',
 @value = N'建立時間（UTC）',
-@level0type = N'SC  HEMA',
+@level0type = N'SCHEMA',
 @level0name = N'dbo',
 @level1type = N'TABLE',
 @level1name = N'bulletin_board',
@@ -555,30 +555,15 @@ INSERT INTO
         sort_order,
         is_enabled
     )
-VALUES (
-        N'STK',
-        N'證券',
-        10,
-        1
-    ),
-    (
-        N'FUT',
-        N'期權',
-        20,
-        1
-    ),
+VALUES (N'STK', N'證券', 10, 1),
+    (N'FUT', N'期權', 20, 1),
     (
         N'SUBBROKERAGE',
         N'複委託',
         30,
         1
     ),
-    (
-        N'FINANCE',
-        N'財管',
-        40,
-        1
-    );
+    (N'FINANCE', N'財管', 40, 1);
 
 -- CRUD 查詢範例：
 -- SELECT industry_id, industry_name, sort_order, is_enabled FROM dbo.industries WHERE is_enabled = 1 ORDER BY sort_order, industry_id;
