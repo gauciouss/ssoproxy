@@ -3,5 +3,7 @@
   "cSpell.words": ["idno", "ssoproxy"],
   "dotrush.roslyn.projectOrSolutionFiles": [
     "e:\\workstation\\ssoproxy\\ssoproxymgr\\ssoproxymgr.csproj"
-  ]
+  ],
+  "editor.inlineSuggest.enabled": true,
+  "continue.enableTabAutocomplete": true
 }
