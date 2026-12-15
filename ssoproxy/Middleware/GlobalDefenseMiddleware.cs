@@ -6,223 +6,431 @@ using ssoproxy.Filters;
 using ssoproxy.Repository.Redis;
 using ssoproxy.Services.Auth;
 
-namespace ssoproxy.Middleware
+namespace ssoproxy.Middleware;
+
+/// <summary>
+/// 全局防禦中介軟體，負責執行綠色通道放行、請求分流（API/AJAX 回傳 401 + SSO-003；瀏覽器整頁導覽執行 3B 現場無感續期）、
+/// 下游憑證隔離（移除 Authorization 與 sso_refresh_token）以及 X-User-Info 注入。
+/// </summary>
+public class GlobalDefenseMiddleware
 {
-    /// <summary>
-    /// 全局防御中间件，用于处理所有传入的 HTTP 请求，确保请求符合安全要求。
-    /// 用繁體中文描述：此中间件主要负责检查请求的路径是否需要进行身份验证，如果需要，则验证请求中的 Token 是否有效。若 Token 无效或缺失，则重定向用户到 SSO 登录页面。
-    /// 主要功能包括：
-    /// 1. 检查请求路径是否在免验证列表中，如果是，则直接放行请求。
-    /// 2. 如果请求路径需要验证，则从请求头或 Cookie 中提取 Token，并调用 TokenService 进行验证。
-    /// 3. 如果 Token 验证成功，则继续处理请求；如果验证失败，则重定向用户到 SSO 登录页面。
-    /// 4. 记录请求处理的日志，包括请求路径、TraceId、Token 验证结果等信息，以便于后续的调试和问题排查。
-    /// 5. 捕获并处理所有未预期的异常，返回 500 错误响应，并记录异常信息。
-    /// 6. 使用 Profiler 记录请求处理的时间，以便于性能分析和优化。
-    /// 7. 提供详细的日志记录，包括请求开始、请求结束、Token 验证结果、异常信息等，帮助开发人员和运维人员更好地理解系统的运行状态和问题。
-    /// </summary>
-    public class GlobalDefenseMiddleware
+    private readonly RequestDelegate _next;
+    private static readonly Logger _logger = LogManager.GetCurrentClassLogger();
+
+    private readonly IRedisDatabase _redisDatabase;
+    private readonly ITokenService _tokenService;
+    private readonly IConfiguration _configuration;
+    private readonly IWebHostEnvironment? _environment;
+
+    public GlobalDefenseMiddleware(
+        RequestDelegate next,
+        IRedisDatabase redisDatabase,
+        ITokenService tokenService,
+        IConfiguration configuration,
+        IWebHostEnvironment? environment = null)
     {
-        private readonly RequestDelegate _next;
-        private static readonly Logger _logger = LogManager.GetCurrentClassLogger();
+        _next = next;
+        _redisDatabase = redisDatabase;
+        _tokenService = tokenService;
+        _configuration = configuration;
+        _environment = environment;
+    }
 
-        private readonly IRedisDatabase _redisDatabase;
+    /// <summary>
+    /// 調用中介軟體邏輯：檢查免驗證路徑與 IP 白名單，並依請求類型執行 Token 驗證、401 通知或 3B 現場續期。
+    /// </summary>
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var profiler = new Profiler(nameof(GlobalDefenseMiddleware));
+        var traceId = context.TraceIdentifier;
+        var requestPath = context.Request.Path.Value ?? string.Empty;
+        _logger.Trace(profiler.StartLog("Processing request. TraceId: {0}, path: {1}"), traceId, requestPath);
 
-        private readonly ITokenService _tokenService;
-
-        private readonly IConfiguration _configuration;
-
-        private readonly IWebHostEnvironment? _environment;
-
-        public GlobalDefenseMiddleware(
-            RequestDelegate next,
-            IRedisDatabase redisDatabase,
-            ITokenService tokenService,
-            IConfiguration configuration,
-            IWebHostEnvironment? environment = null)
+        try
         {
-            _next = next;
-            _redisDatabase = redisDatabase;
-            _tokenService = tokenService;
-            _configuration = configuration;
-            _environment = environment;
-        }
+            var pathValidator = context.RequestServices.GetRequiredService<IPathValidatorService>();
 
-
-        /// <summary>
-        /// 調用中间件逻辑
-        /// 邏輯說明：檢查請求是否符合免驗證條件，若不符合則驗證 Token
-        /// </summary>
-        /// <param name="context"></param>
-        /// <returns></returns>
-        public async Task InvokeAsync(HttpContext context)
-        {
-            var profiler = new Profiler();
-            string traceId = context.TraceIdentifier;
-            string requestPath = context.Request.Path.Value ?? string.Empty;
-            _logger.Trace(profiler.StartLog("Processing request. TraceId: {0}, path: {1}"), traceId, requestPath);
-            try
+            if (pathValidator.IsBypassable(requestPath))
             {
-                var pathValidator = context.RequestServices.GetRequiredService<IPathValidatorService>();
+                _logger.Info(profiler.StopLog("[SSO_BYPASS] TraceId: {0}, path: {1}"), traceId, requestPath);
+                await _next(context);
+                return;
+            }
 
-                if (pathValidator.IsBypassable(requestPath))
+            // 取得 bypass ip，不用驗證 token（統一使用精確白名單比對，避免子字串誤判）
+            var bypassIP = _configuration["BypassIP"];
+            var clientIP = HttpUtil.GetClientIp(context);
+            _logger.Debug("client ip: {0}", clientIP);
+            if (BypassIpFilter.IsIpAllowed(clientIP, bypassIP))
+            {
+                _logger.Info("clientIP: {0} in ByPassIP: {1}", clientIP, bypassIP);
+                await _next(context);
+                return;
+            }
+
+            var rawAuthorizationHeader = context.Request.Headers.Authorization.FirstOrDefault();
+            var hasAuthorizationHeader = !Util.IsEmpty(rawAuthorizationHeader);
+            var authHeader = rawAuthorizationHeader;
+            var authenticatedFromCookie = false;
+            string? activeCookieToken = null;
+
+            if (!hasAuthorizationHeader &&
+                SsoCookieHelper.TryGetSsoTokenCookie(context.Request, out var cookieToken))
+            {
+                authenticatedFromCookie = true;
+                activeCookieToken = cookieToken;
+                authHeader = $"Bearer {cookieToken}";
+            }
+
+            string? refreshCookieToken = null;
+            var hasRefreshCookie = !hasAuthorizationHeader &&
+                                   SsoCookieHelper.TryGetSsoRefreshTokenCookie(context.Request, out refreshCookieToken);
+            var isApiOrAjax = IsApiOrAjaxRequest(context.Request);
+
+            _logger.Debug("authHeader: {0}, isApiOrAjax: {1}, hasRefreshCookie: {2}", authHeader, isApiOrAjax, hasRefreshCookie);
+
+            if (Util.IsEmpty(authHeader))
+            {
+                if (hasRefreshCookie)
                 {
-                    _logger.Info(profiler.StopLog("Request processing completed successfully. TraceId: {0}, path: {1}"), traceId, requestPath);
-                    await _next(context);
+                    // BR-03：缺少 sso_token 但帶有 sso_refresh_token
+                    if (isApiOrAjax)
+                    {
+                        _logger.Info(
+                            profiler.StopLog("[SSO_TOKEN_EXPIRED] TraceId: {0}, API/AJAX missing sso_token with refresh cookie; returning 401 SSO-003. path={1}"),
+                            traceId,
+                            requestPath);
+                        await WriteUnauthorizedJsonAsync(context, SsoProxyCode.TokenExpired, profiler);
+                        return;
+                    }
+
+                    // 瀏覽器整頁導覽進入子模式 3B 現場無感續期
+                    var refreshed = await TryInlineBrowserRefreshAsync(
+                        context,
+                        refreshCookieToken!,
+                        profiler,
+                        traceId,
+                        requestPath);
+                    if (refreshed)
+                    {
+                        await _next(context);
+                        return;
+                    }
+
+                    SsoCookieHelper.DeleteAllAuthCookies(context.Response, context.Request, _configuration, _environment);
+                    RedirectToLogin(context, profiler, traceId, "[SSO_AUTH_FAIL] 3B inline refresh failed");
                     return;
                 }
 
-                // 取得 bypass ip，不用驗證 token（統一使用精確白名單比對，避免子字串誤判）
-                string? bypassIP = _configuration["BypassIP"];
-                string clientIP = HttpUtil.GetClientIp(context);
-                _logger.Debug("client ip: {0}", clientIP);
-                if (BypassIpFilter.IsIpAllowed(clientIP, bypassIP))
+                // 完全缺少 Access 與 Refresh 憑證
+                if (isApiOrAjax)
                 {
-                    _logger.Info("clientIP: {0} in ByPassIP: {1}", clientIP, bypassIP);
-                    await _next(context);
+                    _logger.Info(
+                        profiler.StopLog("[SSO_MISSING_TOKEN] TraceId: {0}, API/AJAX request missing token; returning 401 99-003. path={1}"),
+                        traceId,
+                        requestPath);
+                    await WriteUnauthorizedJsonAsync(context, GDExCode.Unauthorized, profiler);
                     return;
                 }
 
+                RedirectToLogin(context, profiler, traceId, "[SSO_MISSING_TOKEN] request has no authentication token");
+                return;
+            }
 
-                var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
-                var authenticatedFromCookie = false;
-                string? activeCookieToken = null;
-                if (Util.IsEmpty(authHeader) &&
-                    SsoCookieHelper.TryGetSsoTokenCookie(context.Request, out var cookieToken))
+            var hasSharedCookieDomain = !Util.IsEmpty(SsoCookieHelper.GetCookieDomain(_configuration, context.Request));
+            var hasDuplicateCookie = authenticatedFromCookie && SsoCookieHelper.HasDuplicateSsoTokenCookie(context.Request);
+
+            string? userJson = null;
+            string? validatedToken = activeCookieToken;
+            GDException? tokenExpiredException = null;
+            GDException? lastTokenException = null;
+
+            var candidateHeaders = BuildCandidateAuthHeaders(authHeader!, activeCookieToken, hasDuplicateCookie, context.Request);
+            foreach (var candidate in candidateHeaders)
+            {
+                try
                 {
-                    authenticatedFromCookie = true;
-                    activeCookieToken = cookieToken;
-                    authHeader = $"Bearer {cookieToken}";
-                }
-
-                _logger.Debug("authHeader: {0}", authHeader);
-
-                if (Util.IsEmpty(authHeader))
-                {
-                    var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
-                    var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
-
-                    _logger.Info(profiler.StopLog("[SSO_MISSING_TOKEN] TraceId: {0}, request has no authentication token; redirecting to the SSO login page, returnUrl={1}"), traceId, returnUrl);
-                    context.Response.Redirect(loginUrl);
-                    return;
-                }
-
-                var hasSharedCookieDomain = !string.IsNullOrWhiteSpace(SsoCookieHelper.GetCookieDomain(_configuration, context.Request));
-                var hasDuplicateCookie = authenticatedFromCookie && SsoCookieHelper.HasDuplicateSsoTokenCookie(context.Request);
-
-                string? userJson = null;
-                string? validatedToken = activeCookieToken;
-                GDException? lastTokenException = null;
-
-                var candidateHeaders = BuildCandidateAuthHeaders(authHeader!, activeCookieToken, hasDuplicateCookie, context.Request);
-                foreach (var candidate in candidateHeaders)
-                {
-                    try
+                    var result = await _tokenService.ValidateTokenAsync(candidate.AuthHeader);
+                    if (!Util.IsEmpty(result))
                     {
-                        var result = await _tokenService.ValidateTokenAsync(candidate.AuthHeader);
-                        if (!Util.IsEmpty(result))
-                        {
-                            userJson = result;
-                            validatedToken = candidate.RawToken;
-                            lastTokenException = null;
-                            break;
-                        }
-                    }
-                    catch (GDException ex) when (
-                        string.Equals(ex.ErrorCode, SsoProxyCode.InvalidToken.Code, StringComparison.Ordinal) ||
-                        string.Equals(ex.ErrorCode, SsoProxyCode.TokenExpired.Code, StringComparison.Ordinal))
-                    {
-                        lastTokenException = ex;
+                        userJson = result;
+                        validatedToken = candidate.RawToken;
+                        tokenExpiredException = null;
+                        lastTokenException = null;
+                        break;
                     }
                 }
-
-                if (!Util.IsEmpty(userJson))
+                catch (GDException ex) when (string.Equals(ex.ErrorCode, SsoProxyCode.TokenExpired.Code, StringComparison.Ordinal))
                 {
-                    context.Request.Headers.Remove("Authorization");
-                    context.Request.Headers["X-User-Info"] = userJson;
+                    tokenExpiredException = ex;
+                    lastTokenException = ex;
+                }
+                catch (GDException ex) when (string.Equals(ex.ErrorCode, SsoProxyCode.InvalidToken.Code, StringComparison.Ordinal))
+                {
+                    lastTokenException = ex;
+                }
+            }
 
-                    if (hasSharedCookieDomain && hasDuplicateCookie && !string.IsNullOrWhiteSpace(validatedToken))
-                    {
-                        // 偵測到同名 sso_token（歷史 Host-Only Cookie 殘留）：
-                        // 1. 正規化轉發給下游（如 Nuxt SSR）的 Cookie Header，僅保留有效 Token
-                        // 2. 下發刪除 Host-Only Cookie 指令，讓瀏覽器自動清除殘留（保留 .gd.com Cookie）
-                        SsoCookieHelper.NormalizeDuplicateSsoTokenHeader(context.Request, validatedToken);
-                        SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
-                        _logger.Info("[SSO_COOKIE_HEAL] TraceId: {0}, purged stale host-only sso_token and normalized Cookie header for host {1}", traceId, context.Request.Host.Host);
-                    }
+            if (!Util.IsEmpty(userJson))
+            {
+                context.Request.Headers.Remove("Authorization");
+                context.Request.Headers["X-User-Info"] = userJson;
 
-                    _logger.Info(profiler.StopLog("[SSO_AUTH_SUCCESS] TraceId: {0}, path: {1}"), traceId, requestPath);
-                    await _next(context);
+                if (hasSharedCookieDomain && hasDuplicateCookie && !Util.IsEmpty(validatedToken))
+                {
+                    // 偵測到同名 sso_token（歷史 Host-Only Cookie 殘留）：
+                    // 1. 正規化轉發給下游（如 Nuxt SSR）的 Cookie Header，僅保留有效 Token
+                    // 2. 下發刪除 Host-Only Cookie 指令，讓瀏覽器自動清除殘留（保留跨子網域 Cookie）
+                    SsoCookieHelper.NormalizeDuplicateSsoTokenHeader(context.Request, validatedToken!);
+                    SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
+                    _logger.Info("[SSO_COOKIE_HEAL] TraceId: {0}, purged stale host-only sso_token and normalized Cookie header for host {1}", traceId, context.Request.Host.Host);
+                }
+
+                // BR-09：所有轉發下游之請求一律剝離 Refresh Token Cookie
+                SsoCookieHelper.StripRefreshCookiesFromRequestHeader(context.Request);
+
+                _logger.Info(profiler.StopLog("[SSO_AUTH_SUCCESS] TraceId: {0}, path: {1}"), traceId, requestPath);
+                await _next(context);
+                return;
+            }
+
+            if (hasSharedCookieDomain && hasDuplicateCookie)
+            {
+                SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
+            }
+
+            var isExpired = tokenExpiredException is not null;
+
+            if (isApiOrAjax)
+            {
+                if (isExpired)
+                {
+                    _logger.Info(
+                        profiler.StopLog("[SSO_TOKEN_EXPIRED] TraceId: {0}, API/AJAX access token expired; returning 401 SSO-003. path={1}"),
+                        traceId,
+                        requestPath);
+                    await WriteUnauthorizedJsonAsync(context, SsoProxyCode.TokenExpired, profiler);
                 }
                 else
                 {
-                    if (hasSharedCookieDomain && hasDuplicateCookie)
-                    {
-                        SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
-                    }
-
-                    var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
-                    var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
-
-                    var reason = lastTokenException is not null
-                        ? $"token validation failed ({lastTokenException.Message})"
-                        : "token expired or not found";
-                    _logger.Info(profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, {1}; redirecting to the SSO login page, returnUrl={2}"), traceId, reason, returnUrl);
-                    context.Response.Redirect(loginUrl);
+                    _logger.Info(
+                        profiler.StopLog("[SSO_AUTH_FAIL] TraceId: {0}, API/AJAX access token invalid; returning 401 SSO-001. path={1}"),
+                        traceId,
+                        requestPath);
+                    await WriteUnauthorizedJsonAsync(context, SsoProxyCode.InvalidToken, profiler);
                 }
+
+                return;
             }
-            catch (Exception ex)
+
+            // 瀏覽器整頁導覽（Cookie 模式）：若 Access Token 過期且存在 Refresh Cookie，執行子模式 3B 現場無感續期
+            if (isExpired && authenticatedFromCookie && hasRefreshCookie)
             {
-                _logger.Error(profiler.StopLog("[SSO_GLOBAL_ERROR] TraceId: {0}, unexpected error occurred, exception: {1}"), traceId, ex.ToString());
-                if (context.Response.HasStarted)
+                var refreshed = await TryInlineBrowserRefreshAsync(
+                    context,
+                    refreshCookieToken!,
+                    profiler,
+                    traceId,
+                    requestPath);
+                if (refreshed)
                 {
+                    await _next(context);
                     return;
                 }
 
-                if (requestPath.Equals("/Home/Error", StringComparison.OrdinalIgnoreCase))
-                {
-                    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-                    context.Response.ContentType = "text/plain; charset=utf-8";
-                    await context.Response.WriteAsync($"系統發生內部錯誤，請提供 TraceId ({traceId}) 聯繫系統管理員。");
-                    return;
-                }
-
-                context.Response.Redirect("/Home/Error");
+                SsoCookieHelper.DeleteAllAuthCookies(context.Response, context.Request, _configuration, _environment);
+                RedirectToLogin(context, profiler, traceId, "[SSO_AUTH_FAIL] 3B inline refresh failed");
+                return;
             }
+
+            var reason = lastTokenException is not null
+                ? $"[SSO_AUTH_FAIL] token validation failed ({lastTokenException.Message})"
+                : "[SSO_AUTH_FAIL] token expired or not found";
+            RedirectToLogin(context, profiler, traceId, reason);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(profiler.StopLog("[SSO_GLOBAL_ERROR] TraceId: {0}, unexpected error occurred, exception: {1}"), traceId, ex.ToString());
+            if (context.Response.HasStarted)
+            {
+                return;
+            }
+
+            if (requestPath.Equals("/Home/Error", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                context.Response.ContentType = "text/plain; charset=utf-8";
+                await context.Response.WriteAsync($"系統發生內部錯誤，請提供 TraceId ({traceId}) 聯繫系統管理員。");
+                return;
+            }
+
+            context.Response.Redirect("/Home/Error");
+        }
+    }
+
+    /// <summary>
+    /// 依 BR-02 / API-05 判斷請求是否屬於 API / AJAX 分支。
+    /// </summary>
+    internal static bool IsApiOrAjaxRequest(HttpRequest request)
+    {
+        if (!Util.IsEmpty(request.Headers.Authorization.FirstOrDefault()))
+        {
+            return true;
         }
 
-        private static List<(string AuthHeader, string? RawToken)> BuildCandidateAuthHeaders(
-            string primaryAuthHeader,
-            string? primaryCookieToken,
-            bool hasDuplicateCookie,
-            HttpRequest request)
+        if (request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
         {
-            var candidates = new List<(string AuthHeader, string? RawToken)>
-            {
-                (primaryAuthHeader, primaryCookieToken)
-            };
+            return true;
+        }
 
-            if (!hasDuplicateCookie)
-            {
-                return candidates;
-            }
+        if (!HttpMethods.IsGet(request.Method))
+        {
+            return true;
+        }
 
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            if (!string.IsNullOrWhiteSpace(primaryCookieToken))
-            {
-                seen.Add(primaryCookieToken);
-            }
+        if (!Util.IsEmpty(request.Headers["X-Requested-With"].FirstOrDefault()))
+        {
+            return true;
+        }
 
-            var headerTokens = SsoCookieHelper.GetSsoTokenCookieValuesFromHeader(request);
-            for (var i = headerTokens.Count - 1; i >= 0; i--)
-            {
-                var token = headerTokens[i];
-                if (seen.Add(token))
-                {
-                    candidates.Add(($"Bearer {token}", token));
-                }
-            }
+        var secFetchMode = request.Headers["Sec-Fetch-Mode"].FirstOrDefault()?.Trim();
+        if (string.Equals(secFetchMode, "cors", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(secFetchMode, "fetch", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
 
+        var acceptHeader = request.Headers.Accept.ToString();
+        if (Util.IsEmpty(acceptHeader) || !acceptHeader.Contains("text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task<bool> TryInlineBrowserRefreshAsync(
+        HttpContext context,
+        string refreshCookieToken,
+        Profiler profiler,
+        string traceId,
+        string requestPath)
+    {
+        try
+        {
+            var tokenPair = await _tokenService.RefreshTokenAsync(refreshCookieToken);
+
+            SsoCookieHelper.AppendAuthCookieWithExpiry(
+                context.Response,
+                context.Request,
+                _configuration,
+                _environment,
+                tokenPair.AccessToken,
+                tokenPair.AccessExpiresAtUtc);
+
+            SsoCookieHelper.AppendRefreshCookie(
+                context.Response,
+                context.Request,
+                _configuration,
+                _environment,
+                tokenPair.RefreshToken,
+                tokenPair.RefreshExpiresAtUtc);
+
+            SsoCookieHelper.ApplyNoStoreHeaders(context.Response);
+
+            context.Request.Headers.Remove("Authorization");
+            context.Request.Headers["X-User-Info"] = tokenPair.UserJson;
+
+            // BR-09：更新當次請求的 sso_token 供 Nuxt SSR 等下游讀取，並徹底剝離 Refresh Cookie
+            var activeAccessCookieName = SsoCookieHelper.GetCookieName(_configuration, context.Request, _environment);
+            SsoCookieHelper.RewriteSsoTokenAndStripRefreshCookiesInRequestHeader(
+                context.Request,
+                tokenPair.AccessToken,
+                activeAccessCookieName);
+
+            _logger.Info(
+                profiler.StopLog("[SSO_MIDDLEWARE_AUTO_REFRESH] TraceId: {0}, path: {1}, Idno: {2}, FamilyId: {3}"),
+                traceId,
+                requestPath,
+                tokenPair.Idno,
+                tokenPair.FamilyId);
+            return true;
+        }
+        catch (GDException ex)
+        {
+            _logger.Warn(
+                ex,
+                "[SSO_REFRESH_FAIL] TraceId: {0}, 3B inline refresh rejected with code {1}. path={2}",
+                traceId,
+                ex.ErrorCode,
+                requestPath);
+            return false;
+        }
+    }
+
+    private static void RedirectToLogin(HttpContext context, Profiler profiler, string traceId, string reasonPrefix)
+    {
+        var returnUrl = $"{context.Request.Path}{context.Request.QueryString}";
+        var loginUrl = $"/Home/SsoLogin?returnUrl={Uri.EscapeDataString(returnUrl)}";
+
+        _logger.Info(
+            profiler.StopLog("{0}; TraceId: {1}, redirecting to SSO login page, returnUrl={2}"),
+            reasonPrefix,
+            traceId,
+            returnUrl);
+        context.Response.Redirect(loginUrl);
+    }
+
+    private static async Task WriteUnauthorizedJsonAsync(
+        HttpContext context,
+        GDExCode errorCode,
+        Profiler profiler)
+    {
+        profiler.Stop();
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        SsoCookieHelper.ApplyNoStoreHeaders(context.Response);
+
+        var response = new ResponseEntity(
+            body: null,
+            code: errorCode,
+            execTime: profiler.ExecutionTime);
+
+        await context.Response.WriteAsJsonAsync(response);
+    }
+
+    private static List<(string AuthHeader, string? RawToken)> BuildCandidateAuthHeaders(
+        string primaryAuthHeader,
+        string? primaryCookieToken,
+        bool hasDuplicateCookie,
+        HttpRequest request)
+    {
+        var candidates = new List<(string AuthHeader, string? RawToken)>
+        {
+            (primaryAuthHeader, primaryCookieToken)
+        };
+
+        if (!hasDuplicateCookie)
+        {
             return candidates;
         }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (!Util.IsEmpty(primaryCookieToken))
+        {
+            seen.Add(primaryCookieToken!);
+        }
+
+        var headerTokens = SsoCookieHelper.GetSsoTokenCookieValuesFromHeader(request);
+        for (var i = headerTokens.Count - 1; i >= 0; i--)
+        {
+            var token = headerTokens[i];
+            if (seen.Add(token))
+            {
+                candidates.Add(($"Bearer {token}", token));
+            }
+        }
+
+        return candidates;
     }
 }

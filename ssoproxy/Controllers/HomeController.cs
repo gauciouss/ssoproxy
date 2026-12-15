@@ -116,6 +116,7 @@ public class HomeController : Controller
 
         if (result.Success)
         {
+            SsoCookieHelper.ApplyNoStoreHeaders(Response);
             SsoCookieHelper.AppendAuthCookie(
                 Response,
                 Request,
@@ -123,6 +124,20 @@ public class HomeController : Controller
                 _environment,
                 result.Token!,
                 result.ExpiresInMinutes);
+
+            if (!Util.IsEmpty(result.RefreshToken))
+            {
+                var refreshExpiresAtUtc = result.RefreshExpiresAtUtc
+                    ?? DateTimeOffset.UtcNow.AddMinutes(Math.Max(1, result.RefreshExpiresInMinutes));
+                SsoCookieHelper.AppendRefreshCookie(
+                    Response,
+                    Request,
+                    _configuration,
+                    _environment,
+                    result.RefreshToken!,
+                    refreshExpiresAtUtc);
+            }
+
             _logger.Info(profiler.StopLog("[SSO_LOGIN_SUCCESS] User {Username} logged in successfully; target URL: {TargetUrl}"), username, safeReturnUrl);
             return Redirect(safeReturnUrl);
         }
@@ -169,23 +184,37 @@ public class HomeController : Controller
     }
 
     /// <summary>
-    /// 登出使用者，移除對應的 Token 並清除 Cookie。
+    /// 登出使用者，撤銷所屬登入鏈（含 Refresh Token）並清除雙 Cookie。
     /// </summary>
-    /// <param name="returnUrl"></param>
     [HttpPost("Logout")]
     [ValidateAntiForgeryToken]
-    public void Logout(string? returnUrl)
+    public async Task Logout(string? returnUrl)
     {
-        if (SsoCookieHelper.TryGetSsoTokenCookie(Request, out var ssoToken))
-        {
-            _logger.Info("[SSO_LOGOUT] Logging out user.");
-            // 1. 從 Redis 中移除 Token
-            _tokenService.RemoveTokenAsync(ssoToken!).GetAwaiter().GetResult();
-            // 2. 從 Cookie 中刪除 Token
-            SsoCookieHelper.DeleteAuthCookie(Response, Request, _configuration, _environment);
-        }
+        var profiler = new Profiler(nameof(HomeController));
         var targetUrl = NormalizeReturnUrl(returnUrl);
-        _logger.Info("[SSO_LOGOUT] User logged out successfully; redirecting to: {TargetUrl}", targetUrl);
+        var inputParams = new { Method = nameof(Logout), ReturnUrl = targetUrl };
+        _logger.Trace(profiler.StartLog("[SSO_LOGOUT] Processing browser logout. Input: {@Input}"), inputParams);
+
+        var hasSsoToken = SsoCookieHelper.TryGetSsoTokenCookie(Request, out var ssoToken);
+        var hasRefreshToken = SsoCookieHelper.TryGetSsoRefreshTokenCookie(Request, out var refreshToken);
+
+        if (hasSsoToken || hasRefreshToken)
+        {
+            _logger.Info("[SSO_LOGOUT] Logging out user and revoking session family.");
+            if (hasSsoToken && !Util.IsEmpty(ssoToken))
+            {
+                await _tokenService.RevokeSessionByAccessTokenAsync(ssoToken!);
+            }
+
+            if (hasRefreshToken && !Util.IsEmpty(refreshToken))
+            {
+                await _tokenService.RevokeSessionByRefreshTokenAsync(refreshToken!);
+            }
+
+            SsoCookieHelper.DeleteAllAuthCookies(Response, Request, _configuration, _environment);
+        }
+
+        _logger.Info(profiler.StopLog("[SSO_LOGOUT] User logged out successfully; redirecting to: {TargetUrl}. Input: {@Input}"), targetUrl, inputParams);
         Response.Redirect(targetUrl);
     }
 

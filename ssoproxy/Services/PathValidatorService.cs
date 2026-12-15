@@ -6,15 +6,23 @@ public class PathValidatorService : IPathValidatorService
 {
     private readonly List<Regex> _whitelistRegexList;
 
-    // 登入頁面與提交請求的綠色通道路徑
+    // 登入頁面、換發與提交請求的綠色通道路徑
     private static readonly string[] SsoLoginPaths = new[]
     {
         "/Home/SsoLogin",
         "/Home/Error",
         "/Home/SubmitSsoLogin",
         "/Login/SubmitSsoLogin",
+        "/Logout",
         "/api/Token",
-        "/api/Token/"
+        "/api/Token/",
+        "/api/auth",
+        "/api/auth/",
+        "/api/auth/token",
+        "/api/auth/token/",
+        "/api/auth/refresh",
+        "/api/auth/refresh/",
+        "/api/auth/logout"
     };
 
     private static readonly string[] StaticAssetPrefixes = new[]

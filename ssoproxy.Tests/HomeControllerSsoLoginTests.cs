@@ -147,6 +147,14 @@ public sealed class HomeControllerSsoLoginTests
             => Task.FromResult(new RevokeIdnoTokensResult());
         public Task<RevokeSingleTokenResult> RevokeSingleTokenAsync(string token)
             => Task.FromResult(new RevokeSingleTokenResult());
+        public Task<TokenPairResult> IssueTokenPairAsync(string idno, string userJson)
+            => Task.FromResult(new TokenPairResult());
+        public Task<TokenPairResult> RefreshTokenAsync(string refreshToken)
+            => Task.FromResult(new TokenPairResult());
+        public Task<bool> RevokeSessionByAccessTokenAsync(string accessToken)
+            => Task.FromResult(true);
+        public Task<bool> RevokeSessionByRefreshTokenAsync(string refreshToken)
+            => Task.FromResult(true);
     }
 
     private sealed class StubWebHostEnvironment : IWebHostEnvironment

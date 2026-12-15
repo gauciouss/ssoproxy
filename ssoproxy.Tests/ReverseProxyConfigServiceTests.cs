@@ -245,6 +245,17 @@ public class ReverseProxyConfigServiceTests
         public Task<TimeSpan?> GetTimeToLiveAsync(string key)
             => Task.FromResult<TimeSpan?>(Store.ContainsKey(key) ? LastExpiry : null);
 
+        public Task<bool> KeyExpireAsync(string key, TimeSpan expiry)
+        {
+            if (Store.ContainsKey(key))
+            {
+                LastExpiry = expiry;
+                return Task.FromResult(true);
+            }
+
+            return Task.FromResult(false);
+        }
+
         public Task<bool> KeyExistsAsync(string key)
             => Task.FromResult(Store.ContainsKey(key));
 

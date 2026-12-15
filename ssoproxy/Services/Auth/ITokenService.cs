@@ -47,4 +47,24 @@ public interface ITokenService
     /// 強制過期單筆指定 Token
     /// </summary>
     Task<RevokeSingleTokenResult> RevokeSingleTokenAsync(string token);
+
+    /// <summary>
+    /// 簽發 Access Token 與 Refresh Token 雙憑證，並建立登入鏈（familyId）與 Redis 索引
+    /// </summary>
+    Task<TokenPairResult> IssueTokenPairAsync(string idno, string userJson);
+
+    /// <summary>
+    /// 使用 Refresh Token 執行原子輪換（GETDEL），支援寬限期併發與重放攻擊偵測
+    /// </summary>
+    Task<TokenPairResult> RefreshTokenAsync(string refreshToken);
+
+    /// <summary>
+    /// 依 Access Token 反查所屬登入鏈並立即撤銷整條 familyId（含 Refresh Token）
+    /// </summary>
+    Task<bool> RevokeSessionByAccessTokenAsync(string accessToken);
+
+    /// <summary>
+    /// 依 Refresh Token 反查所屬登入鏈並立即撤銷整條 familyId（含 Access Token）
+    /// </summary>
+    Task<bool> RevokeSessionByRefreshTokenAsync(string refreshToken);
 }

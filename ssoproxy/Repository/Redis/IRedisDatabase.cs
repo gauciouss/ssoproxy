@@ -16,6 +16,9 @@ public interface IRedisDatabase
     // 取得鍵值剩餘存活時間
     Task<TimeSpan?> GetTimeToLiveAsync(string key);
 
+    // 更新既有鍵值的過期時間，若鍵值不存在則回傳 false
+    Task<bool> KeyExpireAsync(string key, TimeSpan expiry);
+
     // 檢查鍵值是否存在
     Task<bool> KeyExistsAsync(string key);
 

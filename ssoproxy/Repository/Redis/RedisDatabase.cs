@@ -44,6 +44,11 @@ public class RedisDatabase : IRedisDatabase
         return await _db.KeyTimeToLiveAsync(key);
     }
 
+    public async Task<bool> KeyExpireAsync(string key, TimeSpan expiry)
+    {
+        return await _db.KeyExpireAsync(key, expiry);
+    }
+
     public async Task<bool> KeyExistsAsync(string key)
     {
         return await _db.KeyExistsAsync(key);

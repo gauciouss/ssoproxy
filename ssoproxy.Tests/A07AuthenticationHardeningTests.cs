@@ -246,6 +246,17 @@ public class A07AuthenticationHardeningTests
             return Task.FromResult<TimeSpan?>(null);
         }
 
+        public Task<bool> KeyExpireAsync(string key, TimeSpan expiry)
+        {
+            if (_strings.TryGetValue(key, out var entry))
+            {
+                _strings[key] = (entry.Value, DateTimeOffset.UtcNow.Add(expiry));
+                return Task.FromResult(true);
+            }
+
+            return Task.FromResult(_sets.ContainsKey(key) || _sortedSets.ContainsKey(key));
+        }
+
         public Task<bool> KeyExistsAsync(string key) => Task.FromResult(_strings.ContainsKey(key));
 
         public Task SetAddAsync(string key, string value, TimeSpan? expiry = null)

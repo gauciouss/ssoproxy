@@ -47,7 +47,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `token-management` | Token 管理 | [requirements](./requirements/token-management.md) | [sa](./sa/token-management-sa.md) | [sd](./sd/token-management-sd.md) | [test-cases](./testing/token-management-test-cases.md) | 已實作 |
 | `captcha-service` | 獨立圖形驗證碼服務 | [requirements](./requirements/captcha-service.md) | [sa](./sa/captcha-service-sa.md) | [sd](./sd/captcha-service-sd.md) | [test-cases](./testing/captcha-service-test-cases.md) | 已實作 |
-| `refresh-token` | Refresh Token 與過期通知 | [requirements](./requirements/refresh-token.md) | [sa](./sa/refresh-token-sa.md) | [sd](./sd/refresh-token-sd.md) | [test-cases](./testing/refresh-token-test-cases.md) | 已定案（待實作） |
+| `refresh-token` | Refresh Token 與過期通知 | [requirements](./requirements/refresh-token.md) | [sa](./sa/refresh-token-sa.md) | [sd](./sd/refresh-token-sd.md) | [test-cases](./testing/refresh-token-test-cases.md) | 已實作 |
 
 ---
 

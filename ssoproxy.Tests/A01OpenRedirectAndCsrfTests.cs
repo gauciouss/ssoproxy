@@ -80,7 +80,7 @@ public class A01OpenRedirectAndCsrfTests
             await controller.SubmitSsoLogin("Y789000130", "0000", "0123456789abcdef0123456789abcdef", "ABCD", maliciousReturnUrl));
         Assert.Equal("/", submitRedirect.Url);
 
-        controller.Logout(maliciousReturnUrl);
+        await controller.Logout(maliciousReturnUrl);
         Assert.Equal("/", controller.Response.Headers.Location.ToString());
     }
 
@@ -338,6 +338,24 @@ public class A01OpenRedirectAndCsrfTests
             => Task.FromResult(new RevokeIdnoTokensResult());
         public Task<RevokeSingleTokenResult> RevokeSingleTokenAsync(string token)
             => Task.FromResult(new RevokeSingleTokenResult());
+        public Task<TokenPairResult> IssueTokenPairAsync(string idno, string userJson)
+            => Task.FromResult(new TokenPairResult());
+        public Task<TokenPairResult> RefreshTokenAsync(string refreshToken)
+            => Task.FromResult(new TokenPairResult());
+
+        public Task<bool> RevokeSessionByAccessTokenAsync(string accessToken)
+        {
+            RemoveCallCount++;
+            LastRemovedToken = accessToken;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> RevokeSessionByRefreshTokenAsync(string refreshToken)
+        {
+            RemoveCallCount++;
+            LastRemovedToken = refreshToken;
+            return Task.FromResult(true);
+        }
     }
 
     private sealed class StubWebHostEnvironment : IWebHostEnvironment

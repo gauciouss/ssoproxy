@@ -164,10 +164,11 @@ public class CookieHealingAndBypassTests
         var substringContext = new DefaultHttpContext { RequestServices = services };
         substringContext.Connection.RemoteIpAddress = IPAddress.Parse("172.31.254.8");
         substringContext.Request.Path = "/api/Mgr/publish";
+        substringContext.Response.Body = new MemoryStream();
         await middleware1.InvokeAsync(substringContext);
 
         Assert.False(substringNextCalled);
-        Assert.StartsWith("/Home/SsoLogin", substringContext.Response.Headers.Location.ToString(), StringComparison.Ordinal);
+        Assert.Equal(StatusCodes.Status401Unauthorized, substringContext.Response.StatusCode);
 
         // 172.31.254.81 精確命中，應該放行
         var exactNextCalled = false;
@@ -217,6 +218,10 @@ public class CookieHealingAndBypassTests
         public Task<OnlineTokenPageResult> GetOnlineIdnosAsync(string? idnoKeyword = null, int page = 1, int pageSize = 100) => Task.FromResult(new OnlineTokenPageResult());
         public Task<RevokeIdnoTokensResult> RevokeTokensByIdnoAsync(string idno) => Task.FromResult(new RevokeIdnoTokensResult());
         public Task<RevokeSingleTokenResult> RevokeSingleTokenAsync(string token) => Task.FromResult(new RevokeSingleTokenResult());
+        public Task<TokenPairResult> IssueTokenPairAsync(string idno, string userJson) => Task.FromResult(new TokenPairResult());
+        public Task<TokenPairResult> RefreshTokenAsync(string refreshToken) => Task.FromResult(new TokenPairResult());
+        public Task<bool> RevokeSessionByAccessTokenAsync(string accessToken) => Task.FromResult(false);
+        public Task<bool> RevokeSessionByRefreshTokenAsync(string refreshToken) => Task.FromResult(false);
     }
 
     private sealed class DummyRedisDatabase : IRedisDatabase
@@ -226,6 +231,7 @@ public class CookieHealingAndBypassTests
         public Task SetStringAsync(string key, string value, TimeSpan? expiry = null) => Task.CompletedTask;
         public Task<bool> RemoveAsync(string key) => Task.FromResult(false);
         public Task<TimeSpan?> GetTimeToLiveAsync(string key) => Task.FromResult<TimeSpan?>(null);
+        public Task<bool> KeyExpireAsync(string key, TimeSpan expiry) => Task.FromResult(false);
         public Task<bool> KeyExistsAsync(string key) => Task.FromResult(false);
         public Task SetAddAsync(string key, string value, TimeSpan? expiry = null) => Task.CompletedTask;
         public Task<bool> SetRemoveAsync(string key, string value) => Task.FromResult(false);

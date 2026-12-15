@@ -292,11 +292,94 @@ public class TokenServiceTests
         Assert.Equal(1, online.Items[0].ActiveTokenCount);
     }
 
+    /// <summary>
+    /// TC-01：傳入合法金鑰簽發但 exp 已過期的 JWE Bearer Token，應拋出 SsoProxyCode.TokenExpired (SSO-003)。
+    /// </summary>
+    [Fact]
+    public async Task TC01_ValidateTokenAsync_WhenJweIsExpired_ThrowsTokenExpired()
+    {
+        var clock = new AdjustableTimeProvider(new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero));
+        var redis = new InMemoryRedisDatabase(clock);
+        var tokenService = new TokenService(redis, BuildTestConfiguration(), clock);
+
+        var token = tokenService.GenerateJweToken("Y789000130");
+        await tokenService.AddTokenAsync(token, "{\"id\":\"Y789000130\"}", TimeSpan.FromMinutes(30));
+
+        // 推進時間超過 30 分鐘（Access Token 過期）
+        clock.Advance(TimeSpan.FromMinutes(31));
+
+        var ex = await Assert.ThrowsAsync<GDException>(() => tokenService.ValidateTokenAsync($"Bearer {token}"));
+        Assert.Equal(SsoProxyCode.TokenExpired.Code, ex.ErrorCode);
+    }
+
+    /// <summary>
+    /// TC-02：傳入遭竄改或格式錯誤之 JWE 字串，應拋出 SsoProxyCode.InvalidToken (SSO-001)。
+    /// </summary>
+    [Fact]
+    public async Task TC02_ValidateTokenAsync_WhenJweIsTamperedOrMalformed_ThrowsInvalidToken()
+    {
+        var redis = new InMemoryRedisDatabase();
+        var tokenService = new TokenService(redis, BuildTestConfiguration());
+
+        var token = tokenService.GenerateJweToken("Y789000130");
+        var parts = token.Split('.');
+        var tamperedToken = string.Join('.', parts[0], parts[1], parts[2], parts[3] + "x", parts[4]);
+
+        var exTampered = await Assert.ThrowsAsync<GDException>(() => tokenService.ValidateTokenAsync($"Bearer {tamperedToken}"));
+        Assert.Equal(SsoProxyCode.InvalidToken.Code, exTampered.ErrorCode);
+
+        var exMalformed = await Assert.ThrowsAsync<GDException>(() => tokenService.ValidateTokenAsync("Bearer not-a-valid-jwe"));
+        Assert.Equal(SsoProxyCode.InvalidToken.Code, exMalformed.ErrorCode);
+    }
+
+    /// <summary>
+    /// TC-03：傳入尚未過期之合法 JWE，但 Redis 查無鍵值（已登出或被撤銷），應維持拋出 InvalidToken (SSO-001) 而非 SSO-003。
+    /// </summary>
+    [Fact]
+    public async Task TC03_ValidateTokenAsync_WhenUnexpiredJweMissingInRedis_ThrowsInvalidTokenNotExpired()
+    {
+        var clock = new AdjustableTimeProvider(new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero));
+        var redis = new InMemoryRedisDatabase(clock);
+        var tokenService = new TokenService(redis, BuildTestConfiguration(), clock);
+
+        var token = tokenService.GenerateJweToken("Y789000130");
+        await tokenService.AddTokenAsync(token, "{\"id\":\"Y789000130\"}", TimeSpan.FromMinutes(30));
+
+        // 模擬已登出或後台撤銷：尚未過期但 Redis 鍵值已移除
+        await tokenService.RemoveTokenAsync(token);
+
+        var ex = await Assert.ThrowsAsync<GDException>(() => tokenService.ValidateTokenAsync($"Bearer {token}"));
+        Assert.Equal(SsoProxyCode.InvalidToken.Code, ex.ErrorCode);
+    }
+
+    private sealed class AdjustableTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _utcNow;
+
+        public AdjustableTimeProvider(DateTimeOffset initialUtcNow)
+        {
+            _utcNow = initialUtcNow;
+        }
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan delta)
+        {
+            _utcNow = _utcNow.Add(delta);
+        }
+    }
+
     private sealed class InMemoryRedisDatabase : IRedisDatabase
     {
+        private readonly TimeProvider _timeProvider;
         private readonly Dictionary<string, (string Value, DateTimeOffset? ExpiresAtUtc)> _strings = new(StringComparer.Ordinal);
         private readonly Dictionary<string, HashSet<string>> _sets = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Dictionary<string, double>> _sortedSets = new(StringComparer.Ordinal);
+
+        public InMemoryRedisDatabase(TimeProvider? timeProvider = null)
+        {
+            _timeProvider = timeProvider ?? TimeProvider.System;
+        }
 
         public void ExpireStringImmediately(string key)
         {
@@ -307,7 +390,7 @@ public class TokenServiceTests
         {
             if (_strings.TryGetValue(key, out var entry))
             {
-                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > DateTimeOffset.UtcNow)
+                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > _timeProvider.GetUtcNow())
                 {
                     return Task.FromResult<string?>(entry.Value);
                 }
@@ -323,7 +406,7 @@ public class TokenServiceTests
             if (_strings.TryGetValue(key, out var entry))
             {
                 _strings.Remove(key);
-                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > DateTimeOffset.UtcNow)
+                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > _timeProvider.GetUtcNow())
                 {
                     return Task.FromResult<string?>(entry.Value);
                 }
@@ -334,7 +417,7 @@ public class TokenServiceTests
 
         public Task SetStringAsync(string key, string value, TimeSpan? expiry = null)
         {
-            DateTimeOffset? expiresAt = expiry.HasValue ? DateTimeOffset.UtcNow.Add(expiry.Value) : null;
+            DateTimeOffset? expiresAt = expiry.HasValue ? _timeProvider.GetUtcNow().Add(expiry.Value) : null;
             _strings[key] = (value, expiresAt);
             return Task.CompletedTask;
         }
@@ -356,7 +439,7 @@ public class TokenServiceTests
                     return Task.FromResult<TimeSpan?>(null);
                 }
 
-                var remaining = entry.ExpiresAtUtc.Value - DateTimeOffset.UtcNow;
+                var remaining = entry.ExpiresAtUtc.Value - _timeProvider.GetUtcNow();
                 if (remaining > TimeSpan.Zero)
                 {
                     return Task.FromResult<TimeSpan?>(remaining);
@@ -368,11 +451,22 @@ public class TokenServiceTests
             return Task.FromResult<TimeSpan?>(null);
         }
 
+        public Task<bool> KeyExpireAsync(string key, TimeSpan expiry)
+        {
+            if (_strings.TryGetValue(key, out var entry))
+            {
+                _strings[key] = (entry.Value, _timeProvider.GetUtcNow().Add(expiry));
+                return Task.FromResult(true);
+            }
+
+            return Task.FromResult(_sets.ContainsKey(key) || _sortedSets.ContainsKey(key));
+        }
+
         public Task<bool> KeyExistsAsync(string key)
         {
             if (_strings.TryGetValue(key, out var entry))
             {
-                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > DateTimeOffset.UtcNow)
+                if (!entry.ExpiresAtUtc.HasValue || entry.ExpiresAtUtc.Value > _timeProvider.GetUtcNow())
                 {
                     return Task.FromResult(true);
                 }
