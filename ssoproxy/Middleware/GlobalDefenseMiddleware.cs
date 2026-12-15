@@ -73,7 +73,8 @@ public class GlobalDefenseMiddleware
             var authHeader = rawAuthorizationHeader;
             var authenticatedFromCookie = false;
             string? activeCookieToken = null;
-
+            
+            // 檢查是否有 Authorization Header，若無則檢查是否有
             if (!hasAuthorizationHeader &&
                 SsoCookieHelper.TryGetSsoTokenCookie(context.Request, out var cookieToken))
             {
@@ -100,6 +101,7 @@ public class GlobalDefenseMiddleware
                             profiler.StopLog("[SSO_TOKEN_EXPIRED] TraceId: {0}, API/AJAX missing sso_token with refresh cookie; returning 401 SSO-003. path={1}"),
                             traceId,
                             requestPath);
+                        // API/AJAX 回傳 401 + SSO-003
                         await WriteUnauthorizedJsonAsync(context, SsoProxyCode.TokenExpired, profiler);
                         return;
                     }
@@ -129,6 +131,7 @@ public class GlobalDefenseMiddleware
                         profiler.StopLog("[SSO_MISSING_TOKEN] TraceId: {0}, API/AJAX request missing token; returning 401 99-003. path={1}"),
                         traceId,
                         requestPath);
+                    
                     await WriteUnauthorizedJsonAsync(context, GDExCode.Unauthorized, profiler);
                     return;
                 }
@@ -162,11 +165,13 @@ public class GlobalDefenseMiddleware
                 }
                 catch (GDException ex) when (string.Equals(ex.ErrorCode, SsoProxyCode.TokenExpired.Code, StringComparison.Ordinal))
                 {
+                    // Token 已過期，記錄錯誤
                     tokenExpiredException = ex;
                     lastTokenException = ex;
                 }
                 catch (GDException ex) when (string.Equals(ex.ErrorCode, SsoProxyCode.InvalidToken.Code, StringComparison.Ordinal))
                 {
+                    // Token 無效，記錄錯誤
                     lastTokenException = ex;
                 }
             }
