@@ -100,7 +100,7 @@ public class SecurityFilterMiddleware
             }
         }
 
-
+        //  檢查request body的參數內容是否構成
         if (suspiciousInputs.Count > 0)
         {
             var fieldList = string.Join(", ", suspiciousInputs.Distinct());
