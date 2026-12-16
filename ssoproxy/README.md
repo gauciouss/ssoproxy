@@ -105,7 +105,7 @@ UseStaticFiles
 | Token 服務 | [ssoproxy/Services/Auth/TokenService.cs](Services/Auth/TokenService.cs) | Token 建立、讀取與刪除 |
 | DAO 範本 | [ssoproxy/Repository/DaoTemplate.cs](Repository/DaoTemplate.cs) | 依資料庫抽象方式包裝參數與 SQL 執行 |
 | SQL 防護 | [ssoproxy/Repository/SqlInjectionGuard.cs](Repository/SqlInjectionGuard.cs) | SQL Injection 檢測與安全參數清理 |
-| YARP 代理 | [ssoproxy/appsettings.json](appsettings.json) | Host-based routing 至 target-web1 / target-web2 |
+| YARP 代理 | [ReverseProxyConfigService.cs](Services/Proxy/ReverseProxyConfigService.cs) / [DynamicProxyConfigProvider.cs](Proxy/DynamicProxyConfigProvider.cs) | 啟動時由 SQL Server 載入路由／叢集／目的地（並以 Redis 快取備援），支援經由 `/api/Mgr/publish` 熱更新動態轉發至受保護網站與後方 API |
 
 ---
 
@@ -161,7 +161,183 @@ XSS 檢查目前也已整合進 `SqlInjectionGuard.IsRequestValueSuspicious`，�
 
 ---
 
-## 5. 啟動與執行
+## 5. 與受保護網站及後端 API 的互動機制
+
+`ssoproxy` 採「強大邊緣、後端放手」的架構設計，在網路邊界統一接管安全過濾、SSO 身分驗證、憑證續期與路由分發，讓下游客戶端／網站（靜態網站、SPA、SSR）與後方業務 API 無須各自重複實作登入與 JWE 驗簽邏輯。
+
+### 5.1 整體流量管線與動態路由分派
+
+依據 [Program.cs](Program.cs) 的管線註冊順序，所有經由上游負載平衡器（例如 Nginx / F5）進入 `ssoproxy` 的 HTTP 請求會依下列順序通過處理鏈：
+
+```text
+UseForwardedHeaders (還原 X-Forwarded-For / X-Forwarded-Proto)
+    -> SecurityHeadersMiddleware (回應階段移除伺服器指紋並補齊安全標頭)
+        -> [選用] UseHsts / UseHttpsRedirection
+            -> UseStaticFiles (ssoproxy 本機 wwwroot 靜態資源)
+                -> UseRouting
+                    -> SecurityFilterMiddleware (全域 SQL Injection / XSS 掃描)
+                        -> GlobalDefenseMiddleware (白名單放行、Token 驗證、分流與標頭改寫)
+                            -> MapControllerRoute / API Controllers (本機端點優先)
+                            -> MapReverseProxy (YARP 依路由規則轉發至受保護網站或後方 API)
+                            -> MapHealthChecks("/health")
+```
+
+#### 路由優先權與動態轉發來源
+1. **本機端點優先處理**：登入／登出頁面（`/Home/*`、`/Login/SubmitSsoLogin`、`/Logout`）、驗證與使用者資訊 API（`/api/Auth/*`、`/api/Token`）、管理熱更新端點（`/api/Mgr/*`）、健康檢查（`/health`）及 `ssoproxy` 自身 `wwwroot` 靜態檔，皆於本機直接回應，不會被 YARP 轉發至下游。
+2. **YARP 動態路由分派**：未命中本機 Controller 的請求（包含受保護網站頁面與掛載於同一入口下的後方業務 API），通過安全與認證檢查後進入 `MapReverseProxy()`。
+3. **組態載入與熱更新**：YARP 路由不由靜態 `appsettings.json` 寫死，而是透過 [ReverseProxyConfigService.cs](Services/Proxy/ReverseProxyConfigService.cs) 與 [DynamicProxyConfigProvider.cs](Proxy/DynamicProxyConfigProvider.cs) 於啟動時自 SQL Server 資料表（`dbo.proxy_route` 的 `match_hosts`、`match_path`、`route_order` 與 `dbo.proxy_destination`）載入並寫入 Redis 快取（`ReverseProxyCache:RedisKey`，預設 `ssoproxy:reverseproxy:config`）作為 DB 不可用時的備援；營運期間可透過管理後台呼叫 `POST /api/Mgr/publish` 熱更新記憶體中的 YARP 路由與目標節點。
+
+---
+
+### 5.2 放行規則與請求分流（受保護網站 vs. 後方 API）
+
+#### 1. 免驗證放行條件
+在 `GlobalDefenseMiddleware` 中，符合下列任一條件的請求會直接放行至下游或本機端點（記錄 `[SSO_BYPASS]` 或 IP 放行日誌）：
+- **登入與認證綠色通道（[PathValidatorService.cs](Services/PathValidatorService.cs)）**：`/Home/SsoLogin`、`/Home/Error`、`/Home/SubmitSsoLogin`、`/Login/SubmitSsoLogin`、`/Logout`、`/api/Token`、`/api/auth`、`/api/auth/token`、`/api/auth/refresh`、`/api/auth/logout`（含尾端斜線變體）。
+- **靜態資源前綴**：`/css/`、`/js/`、`/lib/` 開頭的路徑。
+- **`SsoWhitelist` 正規表示式白名單**：於 `appsettings.json` 定義（例如 `^/*/health$`、`^/*/public/.*$`、常見圖片／樣式／腳本副檔名）。
+- **`BypassIP` 來源白名單**：經 `BypassIpFilter.IsIpAllowed` 與用戶端 IP 精確比對符合時直接放行。
+
+#### 2. 憑證讀取順序
+未命中放行條件的受保護請求，`GlobalDefenseMiddleware` 會依下列順序萃取憑證：
+1. **Access Token 來源**：優先讀取 `Authorization: Bearer <token>` 標頭；若請求未帶 `Authorization` 標頭，則改讀 Cookie（優先 `__Host-sso_token`，其次 `sso_token`）。
+2. **Refresh Token 來源**：僅於未帶 `Authorization` 標頭（即 Cookie 模式）時，同步檢查 `__Host-sso_refresh_token` 或 `sso_refresh_token` Cookie，以備整頁瀏覽器無感續期使用。
+
+#### 3. 請求分流判定（`GlobalDefenseMiddleware.IsApiOrAjaxRequest`）
+為同時兼顧傳統瀏覽器整頁體驗與前端 AJAX / SPA / Native App 的精細錯誤處理，只要請求符合以下**任一**條件，即歸類為 **API / AJAX 請求**，否則歸類為**受保護網站瀏覽器整頁導覽**：
+- 請求帶有 `Authorization` 標頭；
+- 請求路徑以 `/api` 開頭（不分大小寫）；
+- HTTP Method 非 `GET`（如 `POST`、`PUT`、`DELETE` 等）；
+- 帶有 `X-Requested-With` 標頭；
+- `Sec-Fetch-Mode` 標頭為 `cors` 或 `fetch`；
+- `Accept` 標頭為空，或內容未包含 `text/html`。
+
+#### 4. 不同驗證結果下的差異化處置
+
+| 驗證情境 | 受保護網站（瀏覽器整頁導覽） | 後方業務 API / AJAX / Native App |
+| :--- | :--- | :--- |
+| **驗證成功** | 執行標頭／Cookie 改寫後轉發至受保護網站 | 執行標頭／Cookie 改寫後轉發至後方 API |
+| **完全缺少 Access 與 Refresh 憑證** | `302 Redirect` 至 `/Home/SsoLogin?returnUrl=<原路徑與查詢參數>`（`[SSO_MISSING_TOKEN]`） | `401 Unauthorized` + JSON `ResponseEntity`（`header.code = "99-003"`，並加上 `Cache-Control: no-store`） |
+| **Access Token 無效、遭竄改或已於 Redis 撤銷** | `302 Redirect` 至 `/Home/SsoLogin?returnUrl=...`（`[SSO_AUTH_FAIL]`） | `401 Unauthorized` + JSON `ResponseEntity`（`header.code = "SSO-001"`） |
+| **Access Token 已過期（`SSO-003`），或缺少 Access Cookie 但持有 Refresh Cookie** | **觸發子模式 3B 現場無感續期**：<br/>直接呼叫 `TokenService.RefreshTokenAsync` 換發新雙憑證；成功則透過 `Set-Cookie` 寫入新 `sso_token` 與 `sso_refresh_token`、`Cache-Control: no-store`，同步更新當次請求標頭與 Cookie 後直接放行下游。<br/>若續期失敗（如逾 8 小時絕對上限或觸發重放偵測），則清除雙 Cookie 並 `302 Redirect` 至 `/Home/SsoLogin?returnUrl=...`。 | 不執行自動續期，直接回傳 `401 Unauthorized` + JSON `ResponseEntity`（`header.code = "SSO-003"`、`Cache-Control: no-store`）。<br/>由前端 SPA 或 App 接收 `SSO-003` 後，主動呼叫 `POST /api/auth/refresh` 完成換發再重試原 API。 |
+
+---
+
+### 5.3 轉發下游時的標頭與 Cookie 改寫契約（憑證隔離與身分注入）
+
+當受保護請求驗證通過（或完成 3B 現場續期）並準備交由 YARP 轉發至受保護網站或後方 API 時，`ssoproxy` 會執行嚴格的憑證隔離與身分注入：
+
+| 方向 | 對象 Header / Cookie | Proxy 處置行為 | 設計目的與下游影響 |
+| :--- | :--- | :--- | :--- |
+| **轉發至下游（Request）** | `X-User-Info` | **新增／覆寫**為 Redis 中該 Token 對應的使用者 JSON（例如 `ID`、`Accounts` 等欄位） | 下游網站後端或業務 API 可直接解析 `X-User-Info` 辨識使用者身分，無需具備 JWE 金鑰或直連 Redis。 |
+| **轉發至下游（Request）** | `Authorization` | **一律移除** | 防止原始 JWE Access Token 洩漏至下游應用程式記錄或第三方服務。 |
+| **轉發至下游（Request）** | `sso_refresh_token` / `__Host-sso_refresh_token`（Cookie） | **自 `Cookie` Header 中完全剝離（BR-09）** | 確保長效 Refresh Token 僅存於瀏覽器與 `ssoproxy` 邊界，任何下游網站或 SSR 伺服器皆無法接觸。 |
+| **轉發至下游（Request）** | `sso_token` / `__Host-sso_token`（Cookie） | **保留並維持有效值**：<br/>1. 若偵測到同名 `sso_token` 並存（歷史 Host-Only Cookie 與 `SsoCookieDomain` 共存），僅保留通過驗證的 Token 並對瀏覽器下發刪除舊 Host-Only Cookie 指令（`[SSO_COOKIE_HEAL]`）。<br/>2. 3B 現場續期成功時，將當次請求 `Cookie` Header 的 Access Token 同步改寫為新簽發值。 | 讓 Nuxt SSR 等下游伺服器在「同一筆請求」即可讀到正確且最新的 `sso_token`，不會因殘留或剛過期的 Cookie 而向 `/api/auth/Me` 查詢失敗。 |
+| **回傳給用戶端（Response）** | 安全回應標頭（[SecurityHeadersMiddleware.cs](Middleware/SecurityHeadersMiddleware.cs)） | 1. 一律移除 `Server`、`X-Powered-By`。<br/>2. 強制設定 `X-Content-Type-Options: nosniff`。<br/>3. 僅在下游回應**未自行設定**時補上 `X-Frame-Options`（預設 `DENY`）、`Referrer-Policy`、`Permissions-Policy` 與 `ProxyContentSecurityPolicy`（預設 `frame-ancestors 'none'`）。 | 消除伺服器指紋並防範 Clickjacking / MIME Sniffing，同時不覆寫下游網站自訂的 `Content-Security-Policy`。 |
+
+---
+
+### 5.4 受保護網站與後方 API 的常見整合模式與時序圖
+
+#### 模式 A — 靜態網站 / SPA 前端（以 `target-web1` 為例）
+- 由於 `sso_token` 與 `sso_refresh_token` 均為 `HttpOnly` Cookie，瀏覽器端 JavaScript 無法直接讀取或解析 JWE。
+- 受保護網站前端載入後，以同源請求 `GET /api/Auth/Me`（`credentials: "same-origin"`）透過 `ssoproxy` 查詢目前登入者資訊。
+- 若 API 或 `/api/Auth/Me` 回傳 `401` 且 `header.code === "SSO-003"`，前端可發起同源 `POST /api/auth/refresh`（不帶 JSON Body 的 Cookie 模式，受 `CookieCsrfValidator` 同源 Origin/Referer 驗證保護）；`ssoproxy` 驗證同源與 Refresh Cookie 後會透過 `Set-Cookie` 更新雙憑證（回應 Body 僅含到期時間，不暴露明文 `refreshToken`），前端即可無縫重試原請求。
+- 登出時呼叫 `POST /api/Auth/logout`（同源 Cookie 模式），撤銷該筆工作階段所屬整條 `familyId` 並清除雙 Cookie，再導向 `/Home/SsoLogin`。
+
+#### 模式 B — SSR 網站（以 Nuxt 3 `target-web3` 為例）
+- 使用者在瀏覽器整頁導覽受保護 SSR 頁面時，即使 Access Cookie 已過期或被瀏覽器清除，`GlobalDefenseMiddleware` 會於轉發前自動完成 **3B 現場無感續期**，同步下發新 `Set-Cookie` 並將當次轉發請求的 `X-User-Info` 與 `Cookie` Header 更新為新憑證。
+- SSR 伺服器端可直接信任來自內網 `ssoproxy` 的 `X-User-Info` Header，或於 SSR 階段轉帶該次請求的 `Cookie` 呼叫 `GET /api/auth/Me` 取得登入資料（`target-web3` 並搭配同源 `/api/session/check` 輔助判斷 `HttpOnly` Cookie 存在性）。
+- 當 `SsoCookieDomain` 設定為共用父網域（例如 `.gd.com`）時，使用者於單一子網域登入後，切換至其他受保護子網域網站可沿用同一組 SSO Cookie。
+
+#### 模式 C — 後方業務 API 與 Native App（Bearer 模式）
+- 後方微服務或業務 API 只需於 YARP 註冊路由，不需實作 JWE 解密或連入 Redis，即可受到 `SecurityFilterMiddleware`（SQLi / XSS 攔截）與 `GlobalDefenseMiddleware`（Token 驗證）保護；業務端僅需讀取請求中的 `X-User-Info` Header 即可取得身分。
+- Native App 或無 Cookie 用戶端先呼叫 `POST /api/auth/token`（或 `/api/Token`）取得 `token` 與 `refreshToken`，之後每次呼叫後方業務 API 均攜帶 `Authorization: Bearer <token>`。
+- 當業務 API 請求因 Access Token 過期被 `ssoproxy` 攔截並回傳 `401` + `SSO-003` 時，App 改以 JSON Body `{ "refreshToken": "..." }` 呼叫 `POST /api/auth/refresh`（Bearer 模式免 CSRF 檢查）換取新雙憑證後重試；若併發請求於 10 秒寬限期（`Jwe:RefreshGraceWindowSeconds`）內重送同一已消耗 Refresh Token，會取得加密快取的同一組新憑證，逾寬限期重放則觸發 Reuse Detection 立即吊銷整條 `familyId` 登入鏈。
+
+#### 時序圖一：受保護網站（整頁導覽、3B 無感續期與 `/api/Auth/Me`）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Browser as "Browser / WebView"
+    participant SF as "SecurityFilterMiddleware"
+    participant GD as "GlobalDefenseMiddleware"
+    participant TS as "TokenService / Redis"
+    participant YARP as "YARP Reverse Proxy"
+    participant Web as "受保護網站 (target-web1 / SSR)"
+    participant Auth as "AuthController (/api/Auth/Me)"
+
+    Browser->>SF: "GET /index (Cookie: sso_token 或 sso_refresh_token)"
+    SF->>GD: "通過 SQLi / XSS 過濾"
+    GD->>TS: "驗證 sso_token"
+    alt "Access Token 有效"
+        TS-->>GD: "回傳 userJson"
+    else "Access 過期或缺失，但持有效 sso_refresh_token（整頁導覽）"
+        GD->>TS: "3B 現場無感續期 RefreshTokenAsync"
+        TS-->>GD: "簽發新雙憑證 + userJson"
+        GD->>GD: "寫入新 Set-Cookie、改寫當次 Request Cookie sso_token"
+    else "無有效憑證或續期失敗"
+        GD-->>Browser: "302 Redirect -> /Home/SsoLogin?returnUrl=..."
+    end
+
+    GD->>GD: "移除 Authorization、剝離 Refresh Cookie、注入 X-User-Info"
+    GD->>YARP: "放行並依 Host / Path 匹配路由"
+    YARP->>Web: "轉發請求（含 X-User-Info，無 Refresh Cookie）"
+    Web-->>Browser: "200 OK 回傳頁面（含安全回應標頭）"
+
+    Browser->>Auth: "GET /api/Auth/Me（同源帶 Cookie）"
+    Auth->>TS: "驗證 Access Token 並讀取 userJson"
+    TS-->>Auth: "userJson"
+    Auth-->>Browser: "200 OK ResponseEntity(code='00-000', body=userJson)"
+```
+
+#### 時序圖二：後方業務 API（Bearer / AJAX 請求轉發、`X-User-Info` 注入與 `401 + SSO-003` 續期）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Client as "SPA / Native App"
+    participant GD as "GlobalDefenseMiddleware"
+    participant Auth as "AuthController (/api/auth/refresh)"
+    participant TS as "TokenService / Redis"
+    participant YARP as "YARP Reverse Proxy"
+    participant Api as "後方業務 API"
+
+    Client->>GD: "GET /api/orders (Authorization: Bearer A1 或同源 Cookie)"
+    GD->>GD: "判定為 API / AJAX 請求 (IsApiOrAjaxRequest)"
+    GD->>TS: "ValidateTokenAsync(A1)"
+
+    alt "Token 過期 (SSO-003)"
+        TS-->>GD: "拋出 GDException(SSO-003)"
+        GD-->>Client: "401 Unauthorized + ResponseEntity(code='SSO-003')"
+        Client->>Auth: "POST /api/auth/refresh (Body refreshToken 或同源 Cookie)"
+        Auth->>TS: "RefreshTokenAsync (GETDEL 輪換 + 10s 寬限期)"
+        TS-->>Auth: "回傳新雙憑證 (A2, R2)"
+        Auth-->>Client: "200 OK (新 Token 或 Set-Cookie)"
+        Client->>GD: "使用新憑證 A2 重試 GET /api/orders"
+        GD->>TS: "ValidateTokenAsync(A2)"
+    end
+
+    TS-->>GD: "回傳 userJson"
+    GD->>GD: "移除 Authorization、剝離 Refresh Cookie、注入 X-User-Info"
+    GD->>YARP: "轉發至對應叢集"
+    YARP->>Api: "GET /api/orders (含 X-User-Info，無原始 Authorization)"
+    Api-->>Client: "200 OK 業務資料"
+```
+
+---
+
+### 5.5 下游系統對接檢核要點
+
+- **網路邊界隔離（防止 Header 偽造）**：下游受保護網站與後方業務 API 應僅允許來自 `ssoproxy`（Docker 內網或受控網段）的流量，不可直接對外暴露並信任來路不明的 `X-User-Info` 標頭。
+- **勿依賴已隔離的憑證**：下游系統不會收到 `Authorization` Header（已被移除）與 `sso_refresh_token` / `__Host-sso_refresh_token` Cookie（已被剝離），身分識別請統一讀取 `X-User-Info` 或由前端同源呼叫 `/api/Auth/Me`。
+- **同源 CSRF 限制**：瀏覽器端以 Cookie 模式呼叫 `POST /api/auth/refresh` 或 `POST /api/Auth/logout` 時，須確保來源 `Origin` / `Referer` 與目前請求 `Host` 同源（或於 `Security:AllowedCsrfOrigins` 顯式允許），且 `Sec-Fetch-Site` 不得為 `cross-site`，否則將回傳 `403 Forbidden`。
+- **白名單路徑無身分注入**：命中 `PathValidatorService` 綠色通道或 `SsoWhitelist` 的公開路徑會跳過 Token 驗證，因此**不會**注入 `X-User-Info`，下游公開端點不應假設該標頭必然存在。
+
+---
+
+## 6. 啟動與執行
 
 ```bash
 docker compose up -d --build
@@ -171,7 +347,7 @@ docker compose logs -f sso-poc-proxy1
 
 對外網路入口為 `http://localhost`，內部由 Nginx 分流至雙 Proxy。
 
-### 5.1 Host-based 路由設定
+### 6.1 Host-based 路由設定
 
 若要使用 Host-based YARP 路由，需在本機 host 檔加入：
 
@@ -179,7 +355,7 @@ docker compose logs -f sso-poc-proxy1
 127.0.0.1 test1.gd.com test2.gd.com
 ```
 
-### 5.2 登入與測試範例
+### 6.2 登入與測試範例
 
 ```bash
 curl -X POST http://test1.gd.com/api/Token \
@@ -196,9 +372,9 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 
 ---
 
-## 6. Docker Compose 設定
+## 7. Docker Compose 設定
 
-### 6.1 服務角色
+### 7.1 服務角色
 
 | Service | 角色 | 備註 |
 | --- | --- | --- |
@@ -212,13 +388,13 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 
 ---
 
-## 7. `appsettings.json` 組態參數說明
+## 8. `appsettings.json` 組態參數說明
 
 本節記錄 [appsettings.json](appsettings.json) 中所有設定項的用途、預設值與實作行為。正式與容器部署環境可透過環境變數覆寫任意階層參數（ASP.NET Core 以雙底線 `__` 代表冒號 `:`，例如 `Jwe__Secret`、`ConnectionStrings__Redis`）。
 
 > **安全提醒：** 任何機密欄位（`Jwe:Secret`、`CaptchaService:ApiKey`、`DataProtection:CertificatePassword`、`ConnectionStrings:Redis`、`ConnectionStrings:MSSQL`）於 `appsettings.json` 皆刻意留空，請一律透過環境變數或 Secret Manager 注入，切勿明文提交至版本控制。
 
-### 7.1 日誌與主機設定（`Logging` / `AllowedHosts` / `SsoCookieDomain`）
+### 8.1 日誌與主機設定（`Logging` / `AllowedHosts` / `SsoCookieDomain`）
 
 | 參數路徑 | 型別 / 預設值 | 用途與行為說明 |
 | :--- | :--- | :--- |
@@ -228,7 +404,7 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 | `AllowedHosts` | `string` / `"localhost;127.0.0.1;*.gd.com;..."` | ASP.NET Core Host Filtering 白名單（分號分隔），僅放行符合清單的 `Host` 標頭，防止 Host Header Injection（不可設為 `*`）。 |
 | `SsoCookieDomain` | `string` / `""` | SSO Cookie（`sso_token` 與 `sso_refresh_token`）的跨子網域 `Domain` 屬性。留空時採預設最小範圍 **Host-Only Cookie**；若設定如 `.gd.com`（須至少含一個有效父網域且與目前請求主機相符），寫入時會一併清除舊 Host-Only Cookie，避免同名 Cookie 衝突。 |
 
-### 7.2 JWE 與雙憑證設定（`Jwe`）
+### 8.2 JWE 與雙憑證設定（`Jwe`）
 
 由 `TokenService` 讀取，負責 Access Token（JWE `dir` + `A256GCM`）與 Refresh Token 生命週期管理。
 
@@ -240,7 +416,7 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 | `Jwe:RefreshTokenExpiryMinutes` | `int` / `480` | Refresh Token（及 `sso_refresh_token` Cookie）的**純固定絕對上限**（分鐘，預設 8 小時）。每次輪換皆繼承初次登入的絕對截止時間；若設為 `0` 則緊急停用 Refresh Token 簽發（僅發放 Access Token）。 |
 | `Jwe:RefreshGraceWindowSeconds` | `int` / `10` | Refresh Token 輪換後的併發寬限期（秒）。寬限期內重送同一把已消耗 Refresh Token 會回傳加密快取的同一組新憑證；逾寬限期重送則觸發 **Reuse Detection** 吊銷整條 `familyId` 登入鏈。此外，主動提前刷新時亦會將舊 Access Token 的 Redis TTL 縮短至此寬限期。 |
 
-### 7.3 獨立圖形驗證碼服務（`CaptchaService`）
+### 8.3 獨立圖形驗證碼服務（`CaptchaService`）
 
 由 `HomeController`、`CaptchaServiceProxy` 與 `Program.cs`（Typed `HttpClient`）讀取。
 
@@ -253,7 +429,7 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 | `CaptchaService:ApiKey` | `string` / `""`（**啟用驗證碼時必填**） | S2S 呼叫內部驗證端點所需的 API 金鑰；缺失時採 Fail-Closed 策略拒絕登入並拋出 `CaptchaServiceUnavailable`。 |
 | `CaptchaService:TimeoutSeconds` | `int` / `3` | 呼叫驗證碼服務的 `HttpClient` 逾時秒數（程式內自動限制於 `1` ~ `30` 秒之間）；逾時不重試並採 Fail-Closed。 |
 
-### 7.4 傳輸安全、Cookie 與安全標頭（`Security`）
+### 8.4 傳輸安全、Cookie 與安全標頭（`Security`）
 
 由 `Program.cs`、`SsoCookieHelper` 與 `SecurityHeadersMiddleware` 讀取。
 
@@ -270,7 +446,7 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 | `Security:Headers:ContentSecurityPolicy` | `string` / `"default-src 'self'; ..."` | 套用於 `ssoproxy` 本機頁面（例如 `/Home/SsoLogin`）的 `Content-Security-Policy` 標頭，禁止 inline script 並限制資源來源。 |
 | `Security:Headers:ProxyContentSecurityPolicy` | `string` / `"frame-ancestors 'none'"` | 套用於 YARP 轉發至下游網站請求的預設 CSP（僅在下游回應未自設 CSP 時補上，避免誤擋下游前端腳本）。 |
 
-### 7.5 Data Protection 金鑰持久化與加密（`DataProtection`）
+### 8.5 Data Protection 金鑰持久化與加密（`DataProtection`）
 
 由 `Program.cs` 讀取，用於跨 Active-Active 節點共享 ASP.NET Core Antiforgery Token 等 Data Protection 金鑰。
 
@@ -280,7 +456,7 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 | `DataProtection:CertificatePath` | `string` / `""` | 選填之 PKCS#12（`.pfx`）憑證檔案路徑；提供時將以該憑證對存放於檔案系統的 Data Protection 金鑰進行靜態加密。 |
 | `DataProtection:CertificatePassword` | `string` / `""` | 解鎖上述 `CertificatePath` 憑證檔案所需的密碼（請透過環境變數或密鑰管理注入）。 |
 
-### 7.6 存取放行、連線字串與反向代理快取（`BypassIP` / `ConnectionStrings` / `SsoWhitelist` / `ReverseProxyCache`）
+### 8.6 存取放行、連線字串與反向代理快取（`BypassIP` / `ConnectionStrings` / `SsoWhitelist` / `ReverseProxyCache`）
 
 | 參數路徑 | 型別 / 預設值 | 用途與行為說明 |
 | :--- | :--- | :--- |
@@ -293,7 +469,7 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 
 ---
 
-## 8. 注意事項與限制
+## 9. 注意事項與限制
 
 - `LoginService` 目前仍使用固定測試帳密；正式環境建議改接實際身分驗證後端。
 - `GlobalDefenseMiddleware` 負責驗證 Token、API/整頁分流（`401 + SSO-003` vs 3B 無感續期）與路徑放行；`SecurityFilterMiddleware` 負責攻擊 payload 攔截。
@@ -303,8 +479,8 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 
 ---
 
-## 9. 文件版本
+## 10. 文件版本
 
-- 版本：v2.1.0
-- 更新日期：2026-12-15
-- 狀態：已同步實作現況，補齊 `appsettings.json` 完整參數說明（含 Refresh Token、獨立圖形驗證碼、安全標頭、Data Protection 與 YARP Redis 快取組態）。
+- 版本：v2.2.0
+- 更新日期：2026-12-16
+- 狀態：已同步實作現況，新增 `ssoproxy` 與受保護網站及後端 API 互動機制說明（含流量管線、分流策略、標頭／Cookie 改寫契約、常見整合模式與時序圖）。
