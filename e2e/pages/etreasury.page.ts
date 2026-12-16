@@ -12,11 +12,11 @@ export class EtreasuryPage {
     await this.page.goto(`${baseUrl}/etreasury/index`);
   }
 
-  async expectHomeLoaded(): Promise<void> {
-    await expect(this.page.getByText('已圈存金額')).toBeVisible({ timeout: 10_000 });
-    await expect(this.page.getByText(/交割專戶\(e財庫帳號\)/)).toBeVisible();
-    await expect(this.page.getByText('9228-7000307')).toBeVisible();
-  }
+    async expectHomeLoaded(): Promise<void> {
+        await expect(this.page.getByText('已圈存金額', { exact: true })).toBeVisible({ timeout: 10_000 });
+        await expect(this.page.getByText(/交割專戶\(e財庫帳號\)/)).toBeVisible();
+        await expect(this.page.getByText('9228-7000307')).toBeVisible();
+    }
 
   async openPrepaymentModalAndSubmit(): Promise<void> {
     await this.page.getByRole('button', { name: /證券預收款申請/ }).click();

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace ssoproxy.Services.Auth;
@@ -35,10 +36,52 @@ public class PathValidatorService : IPathValidatorService
     public PathValidatorService(IConfiguration configuration)
     {
         // 從組態載入白名單 Patterns 並預先編譯 (提升執行期效能)
-        var whitelistPatterns = configuration.GetSection("SsoWhitelist").Get<string[]>() ?? Array.Empty<string>();
+        var whitelistPatterns = LoadWhitelistPatterns(configuration);
         _whitelistRegexList = whitelistPatterns
             .Select(p => new Regex(p, RegexOptions.Compiled | RegexOptions.IgnoreCase))
             .ToList();
+    }
+
+    private static IReadOnlyList<string> LoadWhitelistPatterns(IConfiguration configuration)
+    {
+        var section = configuration.GetSection("SsoWhitelist");
+        var configuredArray = section.Get<string[]>();
+        if (configuredArray is { Length: > 0 })
+        {
+            return configuredArray
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .ToArray();
+        }
+
+        var rawValue = section.Value?.Trim();
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            return Array.Empty<string>();
+        }
+
+        if (rawValue.StartsWith('['))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<string[]>(rawValue);
+                if (parsed is { Length: > 0 })
+                {
+                    return parsed
+                        .Where(p => !string.IsNullOrWhiteSpace(p))
+                        .Select(p => p.Trim())
+                        .ToArray();
+                }
+            }
+            catch (JsonException)
+            {
+                return Array.Empty<string>();
+            }
+
+            return Array.Empty<string>();
+        }
+
+        return new[] { rawValue };
     }
 
     public bool IsBypassable(string requestPath)

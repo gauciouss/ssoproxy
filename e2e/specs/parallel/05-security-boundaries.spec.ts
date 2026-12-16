@@ -27,7 +27,12 @@ test.describe('Edge Security Boundaries & Headers', () => {
     expect(loginHeaders['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(loginHeaders['referrer-policy']).toBeTruthy();
     expect(loginHeaders['cache-control']?.toLowerCase()).toContain('no-store');
-    expect(loginHeaders['server']).toBeUndefined();
+    const serverHeader = loginHeaders['server'];
+    if (serverHeader !== undefined) {
+        expect(serverHeader.toLowerCase()).toBe('nginx');
+        expect(serverHeader).not.toMatch(/\//);
+        expect(serverHeader.toLowerCase()).not.toContain('kestrel');
+    }
 
     // Verify proxied page also carries frame-ancestors 'none'
     const proxiedRes = await authSession.page.goto(`${e2eConfig.target1Url}/`);

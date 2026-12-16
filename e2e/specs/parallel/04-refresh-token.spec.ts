@@ -30,7 +30,7 @@ test.describe('Refresh Token & Silent Renewal Flows', () => {
     // Remove sso_token while keeping sso_refresh_token to trigger BR-03 3B inline refresh
     await removeAccessCookieKeepRefresh(context, targetUrl);
 
-    await web1.goto(targetUrl);
+    await page.goto(`${targetUrl}/?_e2e_refresh=${Date.now()}`);
     await expect(page).not.toHaveURL(/\/Home\/SsoLogin/i);
     await web1.expectAuthenticatedUser(e2eConfig.ssoUsername);
 

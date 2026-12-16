@@ -51,7 +51,7 @@ services:
       CaptchaService__Scene: login
       CaptchaService__ApiKey: ${CAPTCHA_SSOPROXY_API_KEY:?CAPTCHA_SSOPROXY_API_KEY must be set}
       CaptchaService__TimeoutSeconds: 3
-      SsoWhitelist: '["^/target-web/health$"]'
+      SsoWhitelist__0: "^/target-web/health$"
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
       ConnectionStrings__Redis: >-
@@ -106,7 +106,7 @@ services:
       CaptchaService__Scene: login
       CaptchaService__ApiKey: ${CAPTCHA_SSOPROXY_API_KEY:?CAPTCHA_SSOPROXY_API_KEY must be set}
       CaptchaService__TimeoutSeconds: 3
-      SsoWhitelist: '["^/target-web/health$"]'
+      SsoWhitelist__0: "^/target-web/health$"
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
       ConnectionStrings__Redis: >-

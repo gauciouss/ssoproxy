@@ -52,7 +52,7 @@ test.describe('Cross-System Token Revocation', () => {
     await expect(tokenPage.detailModalStatus).toContainText('已強制過期', { timeout: 10_000 });
 
     // User's next navigation must be rejected and redirected to SsoLogin
-    await session.page.goto(`${e2eConfig.target1Url}/`);
+    await session.page.goto(`${e2eConfig.target1Url}/?_e2e_revoke=${Date.now()}`);
     await expect(session.page).toHaveURL(/\/Home\/SsoLogin/i, { timeout: 10_000 });
   });
 
@@ -77,10 +77,10 @@ test.describe('Cross-System Token Revocation', () => {
     await tokenPage.searchIdno(e2eConfig.ssoUsername);
     await tokenPage.revokeAllForIdno(e2eConfig.ssoUsername);
 
-    await sessionA.page.goto(`${e2eConfig.target1Url}/`);
+    await sessionA.page.goto(`${e2eConfig.target1Url}/?_e2e_revoke=${Date.now()}`);
     await expect(sessionA.page).toHaveURL(/\/Home\/SsoLogin/i, { timeout: 10_000 });
 
-    await sessionB.page.goto(`${e2eConfig.target2Url}/`);
+    await sessionB.page.goto(`${e2eConfig.target2Url}/?_e2e_revoke=${Date.now()}`);
     await expect(sessionB.page).toHaveURL(/\/Home\/SsoLogin/i, { timeout: 10_000 });
   });
 });

@@ -2,7 +2,7 @@
 
 > **Feature Slug：** `e2e-playwright`  
 > **版本 / 日期：** `v1.0` / `2026-12-16`  
-> **狀態：** `已實作待本機容器驗收 (Implemented)`  
+> **狀態：** `已通過實機驗收 (Verified - 2026-12-16)`  
 > **對應架構文件：**
 > - 系統總覽：[../../DESIGN.md](../../DESIGN.md)
 > - 驗證碼整合：[./captcha-service-test-cases.md](./captcha-service-test-cases.md)
@@ -88,8 +88,33 @@ E2E_TOKEN_EXPIRY_MINUTES=1 npm run e2e:slow
 
 ---
 
-## 4. 相關單元測試 (可測性防護)
+## 4. 相關單元測試 (可測性防護與安全回歸)
 
 * `captchaservice.Tests/ChallengeContentGeneratorTests.cs`
   * `TestingEnvironment_WithFixedCode_ReturnsDeterministicFixedCode`：驗證 `Testing` 環境回傳固定驗證碼。
   * `NonTestingEnvironment_IgnoresFixedCode`：驗證 `Production` 與 `Development` 環境強制忽略固定驗證碼設定。
+* `ssoproxy.Tests/A05SecurityMisconfigurationTests.cs`
+  * `PathValidatorService_SupportsIndexedAndJsonStringWhitelistConfiguration`：驗證 `SsoWhitelist` 支援索引鍵（`SsoWhitelist:0` / `SsoWhitelist__0`）與 JSON 陣列字串兩種組態格式。
+  * `Program_SuppressesAntiforgeryDefaultXFrameOptionsHeader`：驗證 `AddAntiforgery` 已啟用 `SuppressXFrameOptionsHeader = true`，避免覆寫 `SecurityHeadersMiddleware` 之 `X-Frame-Options: DENY`。
+
+---
+
+## 5. 實機驗收紀錄 (Verification Log)
+
+* **驗收日期**：`2026-12-16`
+* **驗收環境**：Windows 本機 Docker Compose E2E Stack（`docker-compose.yml` + `docker-compose.e2e.yml`，MSSQL `192.168.198.131`，Chromium / Pixel 5）
+* **Windows PowerShell 5.1 備註**：需使用 `npm.cmd` 執行指令；執行 `@slow` 測試時以 `$env:E2E_TOKEN_EXPIRY_MINUTES='1'` 設定環境變數。
+
+| 測試套件 / 指令 | 涵蓋範圍 | 結果 | 耗時 |
+| :--- | :--- | :--- | :--- |
+| `npm.cmd run e2e` (`parallel-chromium` → `serial-revoke` → `serial-crud`) | `E2E-TC-01` ~ `E2E-TC-22` | **22 passed / 0 failed** | `28.0s` |
+| `npm.cmd run e2e:webview` (`webview-mobile` / Pixel 5) | `E2E-TC-01` ~ `07`、`11`、`12` | **9 passed / 0 failed** | `6.3s` |
+| `$env:E2E_TOKEN_EXPIRY_MINUTES='1'; npm.cmd run e2e:slow` (`slow-expiry`) | `E2E-TC-23`（65s 真實 Redis TTL 過期觸發 3B 無感續期） | **1 passed / 0 failed** | `1.1m` |
+| `dotnet test ssoproxy.Tests/ssoproxy.Tests.csproj` | `ssoproxy` 單元測試（含新增白名單與 Antiforgery 標頭測試） | **140 passed / 0 failed** | `1s` |
+| `dotnet test captchaservice.Tests/captchaservice.Tests.csproj` | `captchaservice` 單元測試（含 Testing 固定驗證碼測試） | **41 passed / 0 failed** | — |
+
+### 實機驗收期間發現並修復項目
+1. **`target-web3/Dockerfile` Windows CRLF 相容**：加入 `sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh`，解決 Windows 簽出環境下 `etreasury` 容器啟動失敗問題。
+2. **`E2E-TC-09` 白名單環境變數綁定**：修正 `docker-compose.yml` 為 `SsoWhitelist__0: "^/target-web/health$"`，並強化 `PathValidatorService` 相容索引鍵與 JSON 陣列字串。
+3. **`E2E-TC-18` 安全標頭一致性**：於 `ssoproxy/Program.cs` 設定 `AntiforgeryOptions.SuppressXFrameOptionsHeader = true` 使 `/Home/SsoLogin` 穩定輸出 `X-Frame-Options: DENY`，並調整 `Server` 標頭斷言相容 Nginx `server_tokens off;` 行為（允許無版本號 `nginx`、禁止版本號與 `Kestrel`）。
+4. **E2E 穩定性修正**：修正 `etreasury.page.ts` 嚴格文字定位器、以 `waitForResponse` 消除 `mgr-bulletin.page.ts` / `mgr-token.page.ts` 瞬逝 toast 競態條件，並於 `TC-13` / `TC-20` / `TC-21` / `TC-23` 二次導覽補上 cache-buster query 避開靜態 HTML 啟發式快取。

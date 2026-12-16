@@ -42,38 +42,58 @@ export class MgrBulletinPage {
     await expect(this.statusToast).toContainText('公告資料已載入', { timeout: 10_000 });
   }
 
-  async createBulletin(input: BulletinFormInput): Promise<void> {
-    await this.openCreateButton.click();
-    await expect(this.modal).toHaveClass(/show/, { timeout: 10_000 });
-    await this.titleInput.fill(input.title);
-    await this.contentInput.fill(input.content);
-    if (input.isEnabled === false) {
-      await this.isEnabledCheckbox.uncheck();
-    } else {
-      await this.isEnabledCheckbox.check();
+    async createBulletin(input: BulletinFormInput): Promise<void> {
+        await this.openCreateButton.click();
+        await expect(this.modal).toHaveClass(/show/, { timeout: 10_000 });
+        await this.titleInput.fill(input.title);
+        await this.contentInput.fill(input.content);
+        if (input.isEnabled === false) {
+            await this.isEnabledCheckbox.uncheck();
+        } else {
+            await this.isEnabledCheckbox.check();
+        }
+        const [createRes] = await Promise.all([
+            this.page.waitForResponse(
+                (res) => res.url().includes('/api/bulletin') && res.request().method() === 'POST',
+            ),
+            this.saveButton.click(),
+        ]);
+        expect(createRes.ok()).toBeTruthy();
+        await expect(this.modal).not.toHaveClass(/show/, { timeout: 10_000 });
+        await expect(this.tableBody).toContainText(input.title, { timeout: 10_000 });
     }
-    await this.saveButton.click();
-    await expect(this.statusToast).toContainText('公告新增成功', { timeout: 10_000 });
-  }
 
-  async editBulletinByTitle(currentTitle: string, nextInput: BulletinFormInput): Promise<void> {
-    const row = this.tableBody.locator('tr', { hasText: currentTitle }).first();
-    await expect(row).toBeVisible({ timeout: 10_000 });
-    await row.locator('.btn-edit').click();
-    await expect(this.modal).toHaveClass(/show/, { timeout: 10_000 });
-    await this.titleInput.fill(nextInput.title);
-    await this.contentInput.fill(nextInput.content);
-    await this.saveButton.click();
-    await expect(this.statusToast).toContainText('公告更新成功', { timeout: 10_000 });
-  }
+    async editBulletinByTitle(currentTitle: string, nextInput: BulletinFormInput): Promise<void> {
+        const row = this.tableBody.locator('tr', { hasText: currentTitle }).first();
+        await expect(row).toBeVisible({ timeout: 10_000 });
+        await row.locator('.btn-edit').click();
+        await expect(this.modal).toHaveClass(/show/, { timeout: 10_000 });
+        await this.titleInput.fill(nextInput.title);
+        await this.contentInput.fill(nextInput.content);
+        const [updateRes] = await Promise.all([
+            this.page.waitForResponse(
+                (res) => res.url().includes('/api/bulletin/') && res.request().method() === 'PUT',
+            ),
+            this.saveButton.click(),
+        ]);
+        expect(updateRes.ok()).toBeTruthy();
+        await expect(this.modal).not.toHaveClass(/show/, { timeout: 10_000 });
+        await expect(this.tableBody).toContainText(nextInput.title, { timeout: 10_000 });
+    }
 
-  async deleteBulletinByTitle(title: string): Promise<void> {
-    const row = this.tableBody.locator('tr', { hasText: title }).first();
-    await expect(row).toBeVisible({ timeout: 10_000 });
-    this.page.once('dialog', (dialog) => dialog.accept());
-    await row.locator('.btn-delete').click();
-    await expect(this.statusToast).toContainText('公告已刪除', { timeout: 10_000 });
-  }
+    async deleteBulletinByTitle(title: string): Promise<void> {
+        const row = this.tableBody.locator('tr', { hasText: title }).first();
+        await expect(row).toBeVisible({ timeout: 10_000 });
+        this.page.once('dialog', (dialog) => dialog.accept());
+        const [deleteRes] = await Promise.all([
+            this.page.waitForResponse(
+                (res) => res.url().includes('/api/bulletin/') && res.request().method() === 'DELETE',
+            ),
+            row.locator('.btn-delete').click(),
+        ]);
+        expect(deleteRes.ok()).toBeTruthy();
+        await expect(this.tableBody).not.toContainText(title, { timeout: 10_000 });
+    }
 
   async deleteBulletinsByPrefix(prefix: string, mgrUrl = e2eConfig.mgrUrl): Promise<void> {
     const listRes = await this.page.request.get(`${mgrUrl}/api/bulletin`);

@@ -92,6 +92,8 @@ try
         options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Lax;
         options.HeaderName = "X-CSRF-TOKEN";
+        // 由 SecurityHeadersMiddleware 統一輸出 X-Frame-Options: DENY，避免 Antiforgery 預設寫入 SAMEORIGIN
+        options.SuppressXFrameOptionsHeader = true;
 
         var requireSecureCookie = builder.Configuration.GetValue<bool?>("Security:RequireSecureCookie");
         options.Cookie.SecurePolicy = requireSecureCookie switch

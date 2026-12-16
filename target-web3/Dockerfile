@@ -16,7 +16,8 @@ ENV PORT=3000
 COPY --from=builder /app/.output ./.output
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh \
     && nginx -t
 EXPOSE 80
 CMD ["/usr/local/bin/docker-entrypoint.sh"]

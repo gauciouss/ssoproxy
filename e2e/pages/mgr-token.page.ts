@@ -46,12 +46,18 @@ export class MgrTokenPage {
     await expect(this.detailModal).toHaveClass(/show/, { timeout: 10_000 });
   }
 
-  async revokeAllForIdno(idno: string): Promise<void> {
-    const revokeBtn = this.page.locator(`.js-revoke-idno-btn[data-idno="${idno}"]`);
-    await expect(revokeBtn).toBeVisible({ timeout: 10_000 });
-    await revokeBtn.click();
-    await expect(this.confirmRevokeIdnoButton).toBeVisible({ timeout: 10_000 });
-    await this.confirmRevokeIdnoButton.click();
-    await expect(this.statusToast).toContainText(idno, { timeout: 10_000 });
-  }
+    async revokeAllForIdno(idno: string): Promise<void> {
+        const revokeBtn = this.page.locator(`.js-revoke-idno-btn[data-idno="${idno}"]`);
+        await expect(revokeBtn).toBeVisible({ timeout: 10_000 });
+        await revokeBtn.click();
+        await expect(this.confirmRevokeIdnoButton).toBeVisible({ timeout: 10_000 });
+        const [revokeRes] = await Promise.all([
+            this.page.waitForResponse(
+                (res) => res.url().includes('/api/tokens/revoke-idno') && res.request().method() === 'POST',
+            ),
+            this.confirmRevokeIdnoButton.click(),
+        ]);
+        expect(revokeRes.ok()).toBeTruthy();
+        await expect(revokeBtn).toHaveCount(0, { timeout: 10_000 });
+    }
 }

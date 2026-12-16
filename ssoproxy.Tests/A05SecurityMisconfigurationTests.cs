@@ -244,6 +244,30 @@ public class A05SecurityMisconfigurationTests
     }
 
     [Fact]
+    public void PathValidatorService_SupportsIndexedAndJsonStringWhitelistConfiguration()
+    {
+        var indexedConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SsoWhitelist:0"] = "^/target-web/health$"
+            })
+            .Build();
+        var indexedValidator = new PathValidatorService(indexedConfig);
+        Assert.True(indexedValidator.IsBypassable("/target-web/health"));
+        Assert.False(indexedValidator.IsBypassable("/dashboard"));
+
+        var jsonStringConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SsoWhitelist"] = "[\"^/target-web/health$\"]"
+            })
+            .Build();
+        var jsonStringValidator = new PathValidatorService(jsonStringConfig);
+        Assert.True(jsonStringValidator.IsBypassable("/target-web/health"));
+        Assert.False(jsonStringValidator.IsBypassable("/dashboard"));
+    }
+
+    [Fact]
     public void Program_CallsUseRoutingAfterUseStaticFiles()
     {
         var programContent = File.ReadAllText(Path.Combine(RepoRoot, "ssoproxy", "Program.cs"));
@@ -252,6 +276,13 @@ public class A05SecurityMisconfigurationTests
 
         Assert.True(staticFilesIndex >= 0);
         Assert.True(routingIndex > staticFilesIndex);
+    }
+
+    [Fact]
+    public void Program_SuppressesAntiforgeryDefaultXFrameOptionsHeader()
+    {
+        var programContent = File.ReadAllText(Path.Combine(RepoRoot, "ssoproxy", "Program.cs"));
+        Assert.Contains("options.SuppressXFrameOptionsHeader = true;", programContent, StringComparison.Ordinal);
     }
 
     private static (DefaultHttpContext Context, TrackingHttpResponseFeature Feature) CreateHttpContextWithOnStartingSupport()

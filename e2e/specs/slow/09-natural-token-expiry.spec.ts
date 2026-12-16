@@ -24,7 +24,7 @@ test.describe('Natural Token Expiry (@slow)', () => {
     // Wait past 1-minute Access Token TTL in Redis
     await page.waitForTimeout(65_000);
 
-    await web1.goto(targetUrl);
+    await page.goto(`${targetUrl}/?_e2e_slow_refresh=${Date.now()}`);
     await expect(page).not.toHaveURL(/\/Home\/SsoLogin/i);
     await web1.expectAuthenticatedUser(e2eConfig.ssoUsername);
 
