@@ -1,0 +1,18 @@
+services:
+  sso-poc-nginx:
+    volumes:
+      - ./f5-config/f5-ltm.e2e.conf:/etc/nginx/conf.d/default.conf:ro
+
+  sso-poc-captcha:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Testing
+      CaptchaService__Testing__FixedCode: ${E2E_CAPTCHA_CODE:-2468}
+      CaptchaService__RateLimit__IpLimitPerWindow: 300
+
+  sso-poc-proxy1:
+    environment:
+      Jwe__TokenExpiryMinutes: ${E2E_TOKEN_EXPIRY_MINUTES:-30}
+
+  sso-poc-proxy2:
+    environment:
+      Jwe__TokenExpiryMinutes: ${E2E_TOKEN_EXPIRY_MINUTES:-30}

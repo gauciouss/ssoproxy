@@ -3,6 +3,7 @@ bin/
 logs/
 .env
 .env.local
+.env.e2e
 ssoproxy/keys/
 **/keys/*.xml
 **/appsettings.Local.json
@@ -10,3 +11,11 @@ ssoproxy/keys/
 .projectmem/watch.pid
 .projectmem/watch.log
 .projectmem/structure.json
+
+# Playwright
+node_modules/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/

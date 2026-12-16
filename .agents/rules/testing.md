@@ -21,3 +21,17 @@ description: Workspace unit testing conventions, file locations, and traceabilit
 
 ## 3. Verification Requirement
 * Before marking a feature or bug fix complete, run the relevant test suite (`dotnet test ssoproxy.Tests/ssoproxy.Tests.csproj` and/or `cd target-web3 && npm test`) and update the execution summary and case statuses in `docs/testing/<feature-slug>-test-cases.md`.
+
+---
+
+# Playwright E2E Testing Rules
+
+## 1. Directory & Environment Conventions
+* **Test Code Location**: All Playwright E2E specs, Page Objects, Fixtures, and helpers live under `e2e/` (`playwright.config.ts` at repo root).
+* **Environment Override**: Run E2E against `docker-compose.yml` + `docker-compose.e2e.yml` (`npm run e2e:up`). Never enable `CaptchaService:Testing:FixedCode` outside `ASPNETCORE_ENVIRONMENT=Testing`.
+* **Secrets & Local Config**: Keep local credentials in `.env.e2e` (gitignored, copied from `.env.e2e.example`); never commit real passwords.
+
+## 2. Isolation & Traceability
+* **Parallel (`e2e/specs/parallel/`)**: Tests must be non-destructive and revoke only their own issued access tokens during fixture teardown—never revoke by `idno` globally.
+* **Serial (`e2e/specs/serial/`)**: Stateful tests (account-wide revocation, `ssoproxymgr` CRUD with `[E2E]` prefix) must run serially after parallel specs and restore/clean up data in `afterEach`.
+* **Traceability**: Document every E2E test case (`E2E-TC-xx`) in [docs/testing/e2e-playwright-test-cases.md](../../docs/testing/e2e-playwright-test-cases.md).

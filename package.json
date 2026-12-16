@@ -1,0 +1,37 @@
+{
+  "name": "ssoproxy",
+  "version": "1.0.0",
+  "description": "以 .NET 10、Redis Sentinel 與 YARP 建置的 SSO 邊緣代理 PoC。系統在受保護網站前集中處理登入、Token 驗證與請求轉發，Target Web 不需要自行實作完整的登入流程。",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "e2e:up": "docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build",
+    "e2e:down": "docker compose -f docker-compose.yml -f docker-compose.e2e.yml down",
+    "e2e": "playwright test --project=parallel-chromium --project=serial-revoke --project=serial-crud",
+    "e2e:parallel": "playwright test --project=parallel-chromium",
+    "e2e:serial": "playwright test --project=serial-revoke --project=serial-crud",
+    "e2e:webview": "playwright test --project=webview-mobile",
+    "e2e:slow": "playwright test --project=slow-expiry",
+    "e2e:ui": "playwright test --ui",
+    "e2e:headed": "playwright test --project=parallel-chromium --project=serial-revoke --project=serial-crud --headed",
+    "e2e:report": "playwright show-report"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gauciouss/ssoproxy.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/gauciouss/ssoproxy/issues"
+  },
+  "homepage": "https://github.com/gauciouss/ssoproxy#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12"
+  }
+}

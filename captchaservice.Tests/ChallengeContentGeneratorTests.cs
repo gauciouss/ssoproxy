@@ -1,6 +1,9 @@
 using System.Globalization;
 using captchaservice.Models;
 using captchaservice.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace captchaservice.Tests;
@@ -56,5 +59,61 @@ public sealed class ChallengeContentGeneratorTests
             Assert.True(expected >= 0, $"Expected non-negative answer for {content.DisplayText}");
             Assert.Equal(expected.ToString(CultureInfo.InvariantCulture), content.NormalizedAnswer);
         }
+    }
+
+    [Fact]
+    public void TestingEnvironment_WithFixedCode_ReturnsDeterministicFixedCode()
+    {
+        var env = new StubHostEnvironment("Testing");
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CaptchaService:Testing:FixedCode"] = "2468"
+            })
+            .Build();
+
+        var generator = new ChallengeContentGenerator(env, config);
+
+        for (var i = 0; i < 10; i++)
+        {
+            var content = generator.Generate(ChallengeType.Alphanumeric, 4);
+            Assert.Equal(ChallengeType.Alphanumeric, content.ChallengeType);
+            Assert.Equal("2468", content.DisplayText);
+            Assert.Equal("2468", content.NormalizedAnswer);
+        }
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Development")]
+    public void NonTestingEnvironment_IgnoresFixedCode(string environmentName)
+    {
+        var env = new StubHostEnvironment(environmentName);
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CaptchaService:Testing:FixedCode"] = "2468"
+            })
+            .Build();
+
+        var generator = new ChallengeContentGenerator(env, config);
+        var generated = Enumerable.Range(0, 20)
+            .Select(_ => generator.Generate(ChallengeType.Alphanumeric, 4).NormalizedAnswer)
+            .ToList();
+
+        Assert.Contains(generated, code => !string.Equals(code, "2468", StringComparison.Ordinal));
+    }
+
+    private sealed class StubHostEnvironment : IHostEnvironment
+    {
+        public StubHostEnvironment(string environmentName)
+        {
+            EnvironmentName = environmentName;
+        }
+
+        public string EnvironmentName { get; set; }
+        public string ApplicationName { get; set; } = "captchaservice.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }
