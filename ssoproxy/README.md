@@ -99,8 +99,9 @@ UseStaticFiles
 | --- | --- | --- |
 | Web Host / Pipeline | [ssoproxy/Program.cs](Program.cs) | 註冊 MVC、YARP、Redis、Service、全域 Middleware |
 | 安全過濾器 | [ssoproxy/Middleware/SecurityFilterMiddleware.cs](Middleware/SecurityFilterMiddleware.cs) | 入口層掃描 Query、Header、Cookie、Form、Path，攔截 SQL Injection / XSS |
-| 全域防禦 | [ssoproxy/Middleware/GlobalDefenseMiddleware.cs](Middleware/GlobalDefenseMiddleware.cs) | Token 驗證、路徑白名單、授權導向登入頁 |
+| 全域防禦 | [ssoproxy/Middleware/GlobalDefenseMiddleware.cs](Middleware/GlobalDefenseMiddleware.cs) | Token 驗證、路徑白名單、路由層級驗證策略放行（`require_token` / `bypass_path_patterns`）、授權導向登入頁 |
 | 路徑驗證 | [ssoproxy/Services/PathValidatorService.cs](Services/PathValidatorService.cs) | 處理登入與受保護路徑白名單 |
+| 路由驗證策略 | [ssoproxy/Services/Auth/RouteAuthPolicyService.cs](Services/Auth/RouteAuthPolicyService.cs) | 依命中之 YARP Route Metadata 評估 `require_token` 與 `bypass_path_patterns`（Regex，含 100ms 逾時保護與 Fail-Closed 預設全保護），並提供儲存／發佈前 Regex 語法檢核 |
 | 登入服務 | [ssoproxy/Services/Auth/LoginService.cs](Services/Auth/LoginService.cs) | 驗證帳密、產生登入結果與 Token |
 | Token 服務 | [ssoproxy/Services/Auth/TokenService.cs](Services/Auth/TokenService.cs) | Token 建立、讀取與刪除 |
 | DAO 範本 | [ssoproxy/Repository/DaoTemplate.cs](Repository/DaoTemplate.cs) | 依資料庫抽象方式包裝參數與 SQL 執行 |
@@ -185,18 +186,22 @@ UseForwardedHeaders (還原 X-Forwarded-For / X-Forwarded-Proto)
 #### 路由優先權與動態轉發來源
 1. **本機端點優先處理**：登入／登出頁面（`/Home/*`、`/Login/SubmitSsoLogin`、`/Logout`）、驗證與使用者資訊 API（`/api/Auth/*`、`/api/Token`）、管理熱更新端點（`/api/Mgr/*`）、健康檢查（`/health`）及 `ssoproxy` 自身 `wwwroot` 靜態檔，皆於本機直接回應，不會被 YARP 轉發至下游。
 2. **YARP 動態路由分派**：未命中本機 Controller 的請求（包含受保護網站頁面與掛載於同一入口下的後方業務 API），通過安全與認證檢查後進入 `MapReverseProxy()`。
-3. **組態載入與熱更新**：YARP 路由不由靜態 `appsettings.json` 寫死，而是透過 [ReverseProxyConfigService.cs](Services/Proxy/ReverseProxyConfigService.cs) 與 [DynamicProxyConfigProvider.cs](Proxy/DynamicProxyConfigProvider.cs) 於啟動時自 SQL Server 資料表（`dbo.proxy_route` 的 `match_hosts`、`match_path`、`route_order` 與 `dbo.proxy_destination`）載入並寫入 Redis 快取（`ReverseProxyCache:RedisKey`，預設 `ssoproxy:reverseproxy:config`）作為 DB 不可用時的備援；營運期間可透過管理後台呼叫 `POST /api/Mgr/publish` 熱更新記憶體中的 YARP 路由與目標節點。
+3. **組態載入與熱更新**：YARP 路由不由靜態 `appsettings.json` 寫死，而是透過 [ReverseProxyConfigService.cs](Services/Proxy/ReverseProxyConfigService.cs) 與 [DynamicProxyConfigProvider.cs](Proxy/DynamicProxyConfigProvider.cs) 於啟動時自 SQL Server 資料表（`dbo.proxy_route` 的 `match_hosts`、`match_path`、`route_order`、`require_token`、`bypass_path_patterns` 與 `dbo.proxy_destination`）載入，由 `ReverseProxySqlConfigLoader` 將 `RequireToken`（預設 `true` 全保護）與 `BypassPathPatterns`（每行一筆 Regex）寫入 YARP `RouteConfig.Metadata` 並同步寫入 Redis 快取（`ReverseProxyCache:RedisKey`，預設 `ssoproxy:reverseproxy:config`）作為 DB 不可用時的備援；營運期間可透過管理後台呼叫 `POST /api/Mgr/publish`（含發佈前 Regex 語法檢核）熱更新記憶體中的 YARP 路由與目標節點。既有資料庫可執行 [schema.sql](../database-config/schema.sql) 內的 Idempotent 升級語句完成欄位補齊。
 
 ---
 
 ### 5.2 放行規則與請求分流（受保護網站 vs. 後方 API）
 
 #### 1. 免驗證放行條件
-在 `GlobalDefenseMiddleware` 中，符合下列任一條件的請求會直接放行至下游或本機端點（記錄 `[SSO_BYPASS]` 或 IP 放行日誌）：
-- **登入與認證綠色通道（[PathValidatorService.cs](Services/PathValidatorService.cs)）**：`/Home/SsoLogin`、`/Home/Error`、`/Home/SubmitSsoLogin`、`/Login/SubmitSsoLogin`、`/Logout`、`/api/Token`、`/api/auth`、`/api/auth/token`、`/api/auth/refresh`、`/api/auth/logout`（含尾端斜線變體）。
+在 `GlobalDefenseMiddleware` 中，符合下列任一條件的請求會直接放行至下游或本機端點（記錄 `[SSO_BYPASS]`、路由策略放行或 IP 放行日誌）：
+- **登入與認證綠色通道（[PathValidatorService.cs](Services/PathValidatorService.cs)）**：`/Home/SsoLogin`、`/Home/Error`、`/Home/SubmitSsoLogin`、`/Login/SubmitSsoLogin`、`/Logout`、`/api/Token`、`/api/auth`、`/api/auth/token`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/me`（含尾端斜線變體）。其中 `/api/auth/me` 由 `AuthController.Me()` 直接驗證 Cookie 或 `Authorization: Bearer`，避免 Middleware 提早移除 `Authorization` Header。
 - **靜態資源前綴**：`/css/`、`/js/`、`/lib/` 開頭的路徑。
 - **`SsoWhitelist` 正規表示式白名單**：於 `appsettings.json` 定義（例如 `^/*/health$`、`^/*/public/.*$`、常見圖片／樣式／腳本副檔名）。
 - **`BypassIP` 來源白名單**：經 `BypassIpFilter.IsIpAllowed` 與用戶端 IP 精確比對符合時直接放行。
+- **路由層級驗證策略放行（[RouteAuthPolicyService.cs](Services/Auth/RouteAuthPolicyService.cs)）**：因 `UseRouting()` 位於 `GlobalDefenseMiddleware` 之前，Middleware 可透過 `context.GetEndpoint()` 取得本次請求命中的 YARP Route Metadata（未命中 Route、Metadata 缺失、Regex 異常或逾時皆採 **Fail-Closed 預設全保護**）：
+  - **整條路由／網域免驗證（`require_token = false`）**：後台 `ssoproxymgr` 的 Routes 表格提供「需驗證 Token」Checkbox（預設 `true`）；取消勾選後，無需 Token 即可進入該 Domain 頁面（記錄 `[SSO_ROUTE_PUBLIC_BYPASS]`）。若使用者已持有有效 Token，仍可呼叫 `/api/auth/Me` 取得登入資訊。
+  - **受保護網站特定路徑免驗證（`require_token = true` + `bypass_path_patterns`）**：維持整站保護下，針對該路由設定多行 Regex 樣式（以換行分隔、不分大小寫、單次比對逾時 100ms 防 ReDoS）；符合任一規則即免驗證放行（記錄 `[SSO_ROUTE_PATTERN_BYPASS]`），未命中則照常強制驗證 Token。
+  - **安全清理**：經路由策略免驗證放行前，一律清除外部可能偽造的 `X-User-Info` 標頭，並剝離 `sso_refresh_token` / `__Host-sso_refresh_token` Cookie（BR-09）。
 
 #### 2. 憑證讀取順序
 未命中放行條件的受保護請求，`GlobalDefenseMiddleware` 會依下列順序萃取憑證：
@@ -225,7 +230,7 @@ UseForwardedHeaders (還原 X-Forwarded-For / X-Forwarded-Proto)
 
 ### 5.3 轉發下游時的標頭與 Cookie 改寫契約（憑證隔離與身分注入）
 
-當受保護請求驗證通過（或完成 3B 現場續期）並準備交由 YARP 轉發至受保護網站或後方 API 時，`ssoproxy` 會執行嚴格的憑證隔離與身分注入：
+當受保護請求驗證通過（或完成 3B 現場續期）並準備交由 YARP 轉發至受保護網站或後方 API 時，`ssoproxy` 會執行嚴格的憑證隔離與身分注入（此外，經由路由策略 `require_token = false` 或命中 `bypass_path_patterns` 免驗證放行的請求，亦會強制移除外部傳入的 `X-User-Info` 並剝離 Refresh Token Cookie）：
 
 | 方向 | 對象 Header / Cookie | Proxy 處置行為 | 設計目的與下游影響 |
 | :--- | :--- | :--- | :--- |
@@ -333,7 +338,7 @@ sequenceDiagram
 - **網路邊界隔離（防止 Header 偽造）**：下游受保護網站與後方業務 API 應僅允許來自 `ssoproxy`（Docker 內網或受控網段）的流量，不可直接對外暴露並信任來路不明的 `X-User-Info` 標頭。
 - **勿依賴已隔離的憑證**：下游系統不會收到 `Authorization` Header（已被移除）與 `sso_refresh_token` / `__Host-sso_refresh_token` Cookie（已被剝離），身分識別請統一讀取 `X-User-Info` 或由前端同源呼叫 `/api/Auth/Me`。
 - **同源 CSRF 限制**：瀏覽器端以 Cookie 模式呼叫 `POST /api/auth/refresh` 或 `POST /api/Auth/logout` 時，須確保來源 `Origin` / `Referer` 與目前請求 `Host` 同源（或於 `Security:AllowedCsrfOrigins` 顯式允許），且 `Sec-Fetch-Site` 不得為 `cross-site`，否則將回傳 `403 Forbidden`。
-- **白名單路徑無身分注入**：命中 `PathValidatorService` 綠色通道或 `SsoWhitelist` 的公開路徑會跳過 Token 驗證，因此**不會**注入 `X-User-Info`，下游公開端點不應假設該標頭必然存在。
+- **免驗證與白名單路徑無身分注入**：命中 `PathValidatorService` 綠色通道、`SsoWhitelist`，或經路由策略（`require_token = false` 與 `bypass_path_patterns`）放行的公開路徑會跳過 Token 驗證，因此**不會**注入 `X-User-Info`（且路由策略放行時會主動清除外部傳入的 `X-User-Info`），下游公開端點不應假設該標頭必然存在；前端若需於公開頁面辨識已登入使用者，可同源呼叫 `GET /api/auth/Me`。
 
 ---
 
@@ -463,7 +468,7 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 | `BypassIP` | `string` / `"127.0.0.1,172.31.254.8"` | 免驗證 IP 白名單（逗號分隔，由 `BypassIpFilter` 進行精確 IP 比對而非子字串比對），同時用於 `GlobalDefenseMiddleware` 免 Token 放行與 `MgrController` 管理端點存取控制。 |
 | `ConnectionStrings:Redis` | `string` / `""`（**必填**） | Redis / Redis Sentinel 連線字串，供 `RedisConnector` 建立 `IConnectionMultiplexer` 連線池，儲存 Access/Refresh Token 狀態、線上索引與 YARP 快取快照。 |
 | `ConnectionStrings:MSSQL` | `string` / `""`（**必填**） | SQL Server 資料庫連線字串，供 `SqlConnectionFactory` 讀取 YARP 動態路由／叢集／目的地設定與其他資料存取使用。 |
-| `SsoWhitelist` | `string[]` / `["^/*/health$", ...]` | `PathValidatorService` 啟動時預先編譯之免登入驗證路徑正規表示式清單（不分大小寫）；符合任一規則（例如健康檢查、公開資源與靜態檔副檔名）即直接略過 Token 驗證。 |
+| `SsoWhitelist` | `string[]` / `["^/*/health$", ...]` | `PathValidatorService` 啟動時預先編譯之**全域靜態**免登入驗證路徑正規表示式清單（不分大小寫）；符合任一規則（例如健康檢查、公開資源與靜態檔副檔名）即直接略過 Token 驗證。若需針對單一受保護網站動態調整是否要求 Token 或設定路徑 Regex 白名單，應透過後台 `ssoproxymgr` 的 Routes 設定（`dbo.proxy_route.require_token` / `bypass_path_patterns`）管理。 |
 | `ReverseProxyCache:RedisKey` | `string` / `"ssoproxy:reverseproxy:config"` | `ReverseProxyConfigService` 將資料庫載入的 YARP 路由快照寫入 Redis 時使用的鍵名（當啟動或重載無法連線 DB 時作為容錯備援來源）。 |
 | `ReverseProxyCache:ExpiryMinutes` | `int` / `1440` | YARP 反向代理設定於 Redis 快取的存活時間（分鐘，預設 24 小時）；若設為 `<= 0` 則不設定過期時間。 |
 
@@ -481,6 +486,6 @@ curl -H 'Host: test2.gd.com' --cookie 'sso_token=<token>' http://127.0.0.1/index
 
 ## 10. 文件版本
 
-- 版本：v2.2.0
-- 更新日期：2026-12-16
-- 狀態：已同步實作現況，新增 `ssoproxy` 與受保護網站及後端 API 互動機制說明（含流量管線、分流策略、標頭／Cookie 改寫契約、常見整合模式與時序圖）。
+- 版本：v2.3.0
+- 更新日期：2026-12-17
+- 狀態：已同步實作現況，新增路由層級 `require_token` 開關、`bypass_path_patterns` 免驗證路徑樣式與 `/api/auth/me` 綠色通道說明。

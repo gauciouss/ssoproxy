@@ -22,6 +22,8 @@ public sealed class ReverseProxyRouteModel
     public string? MatchPath { get; set; }
     public string? MatchHosts { get; set; }
     public bool IsEnabled { get; set; } = true;
+    public bool RequireToken { get; set; } = true;
+    public string? BypassPathPatterns { get; set; }
 }
 
 public sealed class ReverseProxyDestinationModel

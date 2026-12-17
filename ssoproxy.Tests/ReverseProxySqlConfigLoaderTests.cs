@@ -49,5 +49,37 @@ public class ReverseProxySqlConfigLoaderTests
         }
 
         Assert.Equal("http://sso-poc-target-web1/", destination.Address);
+        Assert.NotNull(config.Routes[0].Metadata);
+        Assert.Equal("True", config.Routes[0].Metadata![ReverseProxySqlConfigLoader.RequireTokenMetadataKey]);
+        Assert.False(config.Routes[0].Metadata!.ContainsKey(ReverseProxySqlConfigLoader.BypassPathPatternsMetadataKey));
+    }
+
+    [Fact]
+    public void BuildConfig_ShouldPopulateRequireTokenAndBypassPathPatternsMetadata()
+    {
+        var routes = new[]
+        {
+            new ReverseProxyRouteRecord(
+                "public-route",
+                "target-web1",
+                50,
+                "/{**catch-all}",
+                "public.gd.com",
+                true,
+                RequireToken: false,
+                BypassPathPatterns: "^/public/.*$\n^/health$")
+        };
+
+        var destinationRecords = new[]
+        {
+            new ReverseProxyDestinationRecord("target-web1", "destination1", "http://sso-poc-target-web1/", true)
+        };
+
+        var config = ReverseProxySqlConfigLoader.BuildConfig(routes, destinationRecords);
+
+        var metadata = Assert.Single(config.Routes).Metadata;
+        Assert.NotNull(metadata);
+        Assert.Equal("False", metadata![ReverseProxySqlConfigLoader.RequireTokenMetadataKey]);
+        Assert.Equal("^/public/.*$\n^/health$", metadata[ReverseProxySqlConfigLoader.BypassPathPatternsMetadataKey]);
     }
 }

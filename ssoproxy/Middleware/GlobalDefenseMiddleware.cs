@@ -68,6 +68,41 @@ public class GlobalDefenseMiddleware
                 return;
             }
 
+            var routeAuthPolicyService = context.RequestServices.GetService<IRouteAuthPolicyService>();
+            if (routeAuthPolicyService is not null)
+            {
+                var routeDecision = routeAuthPolicyService.Evaluate(context);
+                if (!routeDecision.RequireAuthentication)
+                {
+                    // 安全防禦：免驗證放行前一律清除外部可能偽造的 X-User-Info，並剝離 Refresh Cookie（BR-09）
+                    context.Request.Headers.Remove("X-User-Info");
+                    SsoCookieHelper.StripRefreshCookiesFromRequestHeader(context.Request);
+
+                    if (routeDecision.Reason == RouteBypassReason.RouteNoTokenRequired)
+                    {
+                        _logger.Info(
+                            profiler.StopLog("[SSO_ROUTE_PUBLIC_BYPASS] TraceId: {0}, route: {1}, host: {2}, path: {3}"),
+                            traceId,
+                            routeDecision.RouteId,
+                            context.Request.Host.Value,
+                            requestPath);
+                    }
+                    else
+                    {
+                        _logger.Info(
+                            profiler.StopLog("[SSO_ROUTE_PATTERN_BYPASS] TraceId: {0}, route: {1}, host: {2}, path: {3}, pattern: {4}"),
+                            traceId,
+                            routeDecision.RouteId,
+                            context.Request.Host.Value,
+                            requestPath,
+                            routeDecision.MatchedPattern);
+                    }
+
+                    await _next(context);
+                    return;
+                }
+            }
+
             var rawAuthorizationHeader = context.Request.Headers.Authorization.FirstOrDefault();
             var hasAuthorizationHeader = !Util.IsEmpty(rawAuthorizationHeader);
             var authHeader = rawAuthorizationHeader;

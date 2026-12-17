@@ -18,17 +18,20 @@ public class MgrController : ControllerBase
     private readonly IReverseProxyConfigDao _configDao;
     private readonly IReverseProxyConfigService _reverseProxyConfigService;
     private readonly ITokenService _tokenService;
+    private readonly IRouteAuthPolicyService _routeAuthPolicyService;
 
     private readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
     public MgrController(
         IReverseProxyConfigDao configDao,
         IReverseProxyConfigService reverseProxyConfigService,
-        ITokenService tokenService)
+        ITokenService tokenService,
+        IRouteAuthPolicyService? routeAuthPolicyService = null)
     {
         _configDao = configDao;
         _reverseProxyConfigService = reverseProxyConfigService;
         _tokenService = tokenService;
+        _routeAuthPolicyService = routeAuthPolicyService ?? new RouteAuthPolicyService();
     }
 
     /// <summary>    
@@ -60,7 +63,9 @@ public class MgrController : ControllerBase
                 Order = x.Order,
                 MatchPath = x.MatchPath,
                 MatchHosts = x.MatchHosts,
-                IsEnabled = x.IsEnabled
+                IsEnabled = x.IsEnabled,
+                RequireToken = x.RequireToken,
+                BypassPathPatterns = x.BypassPathPatterns
             })
             .ToList();
 
@@ -101,6 +106,27 @@ public class MgrController : ControllerBase
 
         try
         {
+            var validationErrors = new List<string>();
+            foreach (var route in request.Routes)
+            {
+                var patternErrors = _routeAuthPolicyService.ValidatePatterns(route.BypassPathPatterns);
+                foreach (var error in patternErrors)
+                {
+                    validationErrors.Add($"Route「{route.RouteName}」{error}");
+                }
+            }
+
+            if (validationErrors.Count > 0)
+            {
+                var errorMessage = string.Join("；", validationErrors);
+                _logger.Warn(p.StopLog("[MGR_PUBLISH_INVALID] Invalid route bypass patterns. Error={Error}"), errorMessage);
+                return BadRequest(new ReverseProxyPublishResponse
+                {
+                    Success = false,
+                    Message = errorMessage
+                });
+            }
+
             foreach (var cluster in request.Clusters)
             {
                 await _configDao.SaveClusterAsync(new ReverseProxyClusterRecord(
@@ -126,7 +152,9 @@ public class MgrController : ControllerBase
                     route.Order,
                     route.MatchPath,
                     route.MatchHosts,
-                    route.IsEnabled));
+                    route.IsEnabled,
+                    route.RequireToken,
+                    Util.IsEmpty(route.BypassPathPatterns) ? null : route.BypassPathPatterns!.Trim()));
             }
 
             await _reverseProxyConfigService.InitializeFromDatabaseAsync();

@@ -149,6 +149,67 @@ public class ReverseProxyConfigServiceTests
         Assert.Equal(GDExCode.InternalServerError.Code, ex.ErrorCode);
     }
 
+    [Fact]
+    public async Task InitializeFromDatabaseAsync_PreservesAuthPolicyFieldsInRedisAndDefaultsLegacySnapshotToRequireTokenTrue()
+    {
+        var dao = new FakeReverseProxyConfigDao
+        {
+            Routes =
+            [
+                new ReverseProxyRouteRecord("public-route", "target-web1", 10, "/{**catch-all}", "public.gd.com", true, false, "^/open/.*$")
+            ],
+            Destinations =
+            [
+                new ReverseProxyDestinationRecord("target-web1", "destination1", "http://sso-poc-target-web1/", true)
+            ]
+        };
+        var redis = new FakeRedisDatabase();
+        var provider = new DynamicProxyConfigProvider();
+        var configuration = new ConfigurationBuilder().Build();
+        var service = new ReverseProxyConfigService(dao, redis, provider, configuration);
+
+        await service.InitializeFromDatabaseAsync();
+
+        var cachedJson = redis.Store[ReverseProxyConfigService.DefaultRedisConfigKey];
+        var snapshot = JsonSerializer.Deserialize<ReverseProxyCacheSnapshot>(cachedJson, SerializerOptions);
+        Assert.NotNull(snapshot);
+        Assert.False(snapshot!.Routes[0].RequireToken);
+        Assert.Equal("^/open/.*$", snapshot.Routes[0].BypassPathPatterns);
+
+        // 模擬舊版 Redis 快照（不含 requireToken 與 bypassPathPatterns）
+        const string legacyJson = """
+            {
+              "routes": [
+                {
+                  "routeName": "legacy-route",
+                  "clusterId": "target-web1",
+                  "order": 100,
+                  "matchPath": "/{**catch-all}",
+                  "matchHosts": "legacy.gd.com",
+                  "isEnabled": true
+                }
+              ],
+              "destinations": [
+                {
+                  "clusterId": "target-web1",
+                  "destinationName": "destination1",
+                  "address": "http://sso-poc-target-web1/",
+                  "isEnabled": true
+                }
+              ]
+            }
+            """;
+        var legacyDao = new FakeReverseProxyConfigDao { ThrowOnRead = true };
+        var legacyRedis = new FakeRedisDatabase();
+        legacyRedis.Store[ReverseProxyConfigService.DefaultRedisConfigKey] = legacyJson;
+        var legacyProvider = new DynamicProxyConfigProvider();
+        var legacyService = new ReverseProxyConfigService(legacyDao, legacyRedis, legacyProvider, configuration);
+
+        var fallbackConfig = await legacyService.InitializeFromDatabaseAsync();
+        Assert.NotNull(fallbackConfig);
+        Assert.Equal("True", fallbackConfig!.Routes[0].Metadata![ReverseProxySqlConfigLoader.RequireTokenMetadataKey]);
+    }
+
     private sealed class FakeReverseProxyConfigDao : IReverseProxyConfigDao
     {
         public List<ReverseProxyRouteRecord> Routes { get; set; } = new();

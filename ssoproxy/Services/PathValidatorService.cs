@@ -23,7 +23,9 @@ public class PathValidatorService : IPathValidatorService
         "/api/auth/token/",
         "/api/auth/refresh",
         "/api/auth/refresh/",
-        "/api/auth/logout"
+        "/api/auth/logout",
+        "/api/auth/me",
+        "/api/auth/me/"
     };
 
     private static readonly string[] StaticAssetPrefixes = new[]

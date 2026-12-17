@@ -28,6 +28,8 @@ public sealed record ReverseProxyClusterRecord(string ClusterId, string? Cluster
 /// <param name="MatchPath"></param>
 /// <param name="MatchHosts"></param>
 /// <param name="IsEnabled"></param>
+/// <param name="RequireToken"></param>
+/// <param name="BypassPathPatterns"></param>
 /// <returns></returns>
 public sealed record ReverseProxyRouteRecord(
     string RouteName,
@@ -35,7 +37,9 @@ public sealed record ReverseProxyRouteRecord(
     int Order,
     string? MatchPath,
     string? MatchHosts,
-    bool IsEnabled);
+    bool IsEnabled,
+    bool RequireToken = true,
+    string? BypassPathPatterns = null);
 
 /// <summary>
 /// 功能說明：反向代理目標設定資料表的資料模型，對應到資料庫中的表格結構。

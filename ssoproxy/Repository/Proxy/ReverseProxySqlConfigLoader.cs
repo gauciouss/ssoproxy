@@ -1,4 +1,5 @@
 using System.Data.Common;
+using gd.Util;
 using Yarp.ReverseProxy.Configuration;
 
 namespace ssoproxy.Repository.Proxy;
@@ -14,7 +15,9 @@ public sealed record ReverseProxyRouteRecord(
     int Order,
     string? MatchPath,
     string? MatchHosts,
-    bool IsEnabled);
+    bool IsEnabled,
+    bool RequireToken = true,
+    string? BypassPathPatterns = null);
 
 public sealed record ReverseProxyDestinationRecord(
     string ClusterId,
@@ -24,6 +27,9 @@ public sealed record ReverseProxyDestinationRecord(
 
 public static class ReverseProxySqlConfigLoader
 {
+    public const string RequireTokenMetadataKey = "RequireToken";
+    public const string BypassPathPatternsMetadataKey = "BypassPathPatterns";
+
     public static ReverseProxyRuntimeConfig BuildConfig(
         IEnumerable<ReverseProxyRouteRecord> routes,
         IEnumerable<ReverseProxyDestinationRecord> destinations)
@@ -59,12 +65,28 @@ public static class ReverseProxySqlConfigLoader
                 Match = new RouteMatch
                 {
                     Hosts = ParseHosts(x.MatchHosts),
-                    Path = string.IsNullOrWhiteSpace(x.MatchPath) ? null : x.MatchPath
-                }
+                    Path = Util.IsEmpty(x.MatchPath) ? null : x.MatchPath
+                },
+                Metadata = BuildRouteMetadata(x)
             })
             .ToList();
 
         return new ReverseProxyRuntimeConfig(routeConfigs, destinationGroups);
+    }
+
+    private static IReadOnlyDictionary<string, string> BuildRouteMetadata(ReverseProxyRouteRecord route)
+    {
+        var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [RequireTokenMetadataKey] = route.RequireToken ? bool.TrueString : bool.FalseString
+        };
+
+        if (!Util.IsEmpty(route.BypassPathPatterns))
+        {
+            metadata[BypassPathPatternsMetadataKey] = route.BypassPathPatterns!.Trim();
+        }
+
+        return metadata;
     }
 
     public static async Task<ReverseProxyRuntimeConfig> LoadFromDatabaseAsync(IConfiguration configuration)
@@ -97,7 +119,7 @@ public static class ReverseProxySqlConfigLoader
     private static async Task<List<ReverseProxyRouteRecord>> LoadRoutesAsync(DbConnection connection)
     {
         const string sql = @"
-            SELECT route_name, cluster_id, route_order, match_path, match_hosts, is_enabled
+            SELECT route_name, cluster_id, route_order, match_path, match_hosts, is_enabled, require_token, bypass_path_patterns
             FROM dbo.proxy_route
             WHERE is_enabled = 1
             ORDER BY route_order, route_name;";
@@ -116,7 +138,9 @@ public static class ReverseProxySqlConfigLoader
                 reader.GetInt32(2),
                 reader.IsDBNull(3) ? null : reader.GetString(3),
                 reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.GetBoolean(5)));
+                reader.GetBoolean(5),
+                reader.GetBoolean(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7)));
         }
 
         return routes;

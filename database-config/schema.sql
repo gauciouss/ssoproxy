@@ -26,6 +26,8 @@ CREATE TABLE dbo.proxy_route (
     match_path NVARCHAR(256) NULL, -- 匹配路徑樣式
     match_hosts NVARCHAR(500) NULL, -- 匹配主機名稱（Host）
     is_enabled BIT NOT NULL CONSTRAINT DF_proxy_route_is_enabled DEFAULT (1), -- 是否啟用（1=啟用、0=停用）
+    require_token BIT NOT NULL CONSTRAINT DF_proxy_route_require_token DEFAULT (1), -- 是否需要 Token 才能通過（1=需驗證[預設]、0=免驗證）
+    bypass_path_patterns NVARCHAR(MAX) NULL, -- 免驗證路徑樣式清單（Regex，每行一筆，僅 require_token=1 時生效）
     created_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_route_created_at DEFAULT (SYSUTCDATETIME()), -- 建立時間（UTC）
     updated_at DATETIME2 NOT NULL CONSTRAINT DF_proxy_route_updated_at DEFAULT (SYSUTCDATETIME()), -- 最後更新時間（UTC）
     CONSTRAINT FK_proxy_route_cluster FOREIGN KEY (cluster_id) REFERENCES dbo.proxy_cluster (cluster_id)
@@ -251,6 +253,24 @@ EXEC sys.sp_addextendedproperty @name = N'MS_Description',
 @level1name = N'proxy_route',
 @level2type = N'COLUMN',
 @level2name = N'is_enabled';
+
+EXEC sys.sp_addextendedproperty @name = N'MS_Description',
+@value = N'是否需要 Token 才能通過（1=需驗證[預設]、0=免驗證）',
+@level0type = N'SCHEMA',
+@level0name = N'dbo',
+@level1type = N'TABLE',
+@level1name = N'proxy_route',
+@level2type = N'COLUMN',
+@level2name = N'require_token';
+
+EXEC sys.sp_addextendedproperty @name = N'MS_Description',
+@value = N'免驗證路徑樣式清單（Regex，每行一筆，僅 require_token=1 時生效）',
+@level0type = N'SCHEMA',
+@level0name = N'dbo',
+@level1type = N'TABLE',
+@level1name = N'proxy_route',
+@level2type = N'COLUMN',
+@level2name = N'bypass_path_patterns';
 
 EXEC sys.sp_addextendedproperty @name = N'MS_Description',
 @value = N'建立時間（UTC）',
@@ -528,7 +548,9 @@ INSERT INTO
         route_order,
         match_path,
         match_hosts,
-        is_enabled
+        is_enabled,
+        require_token,
+        bypass_path_patterns
     )
 VALUES (
         N'test1-route',
@@ -536,7 +558,9 @@ VALUES (
         100,
         N'/{**catch-all}',
         N'test1.gd.com',
-        1
+        1,
+        1,
+        NULL
     ),
     (
         N'test2-route',
@@ -544,7 +568,9 @@ VALUES (
         100,
         N'/{**catch-all}',
         N'test2.gd.com',
-        1
+        1,
+        1,
+        NULL
     );
 
 -- 初始業種主檔資料
@@ -580,8 +606,72 @@ VALUES (
         1
     );
 
+-- 既有資料表欄位升級（Idempotent：為既有 dbo.proxy_route 補齊 require_token 與 bypass_path_patterns）
+IF COL_LENGTH(N'dbo.proxy_route', N'require_token') IS NULL
+BEGIN
+    ALTER TABLE dbo.proxy_route
+    ADD require_token BIT NOT NULL
+        CONSTRAINT DF_proxy_route_require_token DEFAULT (1);
+END;
+GO
+
+IF COL_LENGTH(N'dbo.proxy_route', N'bypass_path_patterns') IS NULL
+BEGIN
+    ALTER TABLE dbo.proxy_route
+    ADD bypass_path_patterns NVARCHAR(MAX) NULL;
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.extended_properties AS ep
+    INNER JOIN sys.columns AS c
+        ON ep.major_id = c.object_id
+       AND ep.minor_id = c.column_id
+    WHERE ep.class = 1
+      AND ep.major_id = OBJECT_ID(N'dbo.proxy_route')
+      AND c.name = N'require_token'
+      AND ep.name = N'MS_Description'
+)
+BEGIN
+    EXEC sys.sp_addextendedproperty
+        @name = N'MS_Description',
+        @value = N'是否需要 Token 才能通過（1=需驗證[預設]、0=免驗證）',
+        @level0type = N'SCHEMA',
+        @level0name = N'dbo',
+        @level1type = N'TABLE',
+        @level1name = N'proxy_route',
+        @level2type = N'COLUMN',
+        @level2name = N'require_token';
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.extended_properties AS ep
+    INNER JOIN sys.columns AS c
+        ON ep.major_id = c.object_id
+       AND ep.minor_id = c.column_id
+    WHERE ep.class = 1
+      AND ep.major_id = OBJECT_ID(N'dbo.proxy_route')
+      AND c.name = N'bypass_path_patterns'
+      AND ep.name = N'MS_Description'
+)
+BEGIN
+    EXEC sys.sp_addextendedproperty
+        @name = N'MS_Description',
+        @value = N'免驗證路徑樣式清單（Regex，每行一筆，僅 require_token=1 時生效）',
+        @level0type = N'SCHEMA',
+        @level0name = N'dbo',
+        @level1type = N'TABLE',
+        @level1name = N'proxy_route',
+        @level2type = N'COLUMN',
+        @level2name = N'bypass_path_patterns';
+END;
+GO
+
 -- CRUD 查詢範例：
 -- SELECT industry_id, industry_name, sort_order, is_enabled FROM dbo.industries WHERE is_enabled = 1 ORDER BY sort_order, industry_id;
 -- SELECT cluster_id, cluster_name, is_enabled FROM dbo.proxy_cluster ORDER BY cluster_name;
--- SELECT route_name, cluster_id, route_order, match_path, match_hosts FROM dbo.proxy_route WHERE is_enabled = 1 ORDER BY route_order;
+-- SELECT route_name, cluster_id, route_order, match_path, match_hosts, require_token, bypass_path_patterns FROM dbo.proxy_route WHERE is_enabled = 1 ORDER BY route_order;
 -- SELECT cluster_id, destination_name, destination_address FROM dbo.proxy_destination WHERE is_enabled = 1 ORDER BY cluster_id, destination_name;

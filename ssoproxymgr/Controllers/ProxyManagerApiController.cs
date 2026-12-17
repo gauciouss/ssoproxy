@@ -1,3 +1,4 @@
+using gd.Core;
 using gd.Util;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -52,10 +53,15 @@ public class ProxyManagerApiController : ControllerBase
             _logger.Info(profiler.StopLog("params: payload={@Payload}, result={@Result}"), payload, result);
             return Ok(result);
         }
+        catch (GDException ex) when (string.Equals(ex.ErrorCode, GDExCode.InvalidInput.Code, StringComparison.Ordinal))
+        {
+            _logger.Warn(ex, profiler.StopLog("params: payload={@Payload}, validationError={Error}"), payload, ex.Message);
+            return BadRequest(new { success = false, message = ex.Message });
+        }
         catch (Exception ex)
         {
             _logger.Error(ex, profiler.StopLog("params: payload={@Payload}, error={Error}"), payload, ex.Message);
-            throw;
+            return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = $"儲存到資料庫失敗：{ex.Message}" });
         }
     }
 
@@ -72,10 +78,15 @@ public class ProxyManagerApiController : ControllerBase
             _logger.Info(profiler.StopLog("params: payload={@Payload}, result={@Result}"), payload, result);
             return Ok(result);
         }
+        catch (GDException ex) when (string.Equals(ex.ErrorCode, GDExCode.InvalidInput.Code, StringComparison.Ordinal))
+        {
+            _logger.Warn(ex, profiler.StopLog("params: payload={@Payload}, validationError={Error}"), payload, ex.Message);
+            return BadRequest(new { success = false, message = ex.Message });
+        }
         catch (Exception ex)
         {
             _logger.Error(ex, profiler.StopLog("params: payload={@Payload}, error={Error}"), payload, ex.Message);
-            throw;
+            return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = $"發佈到 ssoproxy 失敗：{ex.Message}" });
         }
     }
 }

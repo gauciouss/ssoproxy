@@ -59,7 +59,7 @@ public sealed class ReverseProxyConfigDao : IReverseProxyConfigDao
         {
             var result = await QueryListAsync(
                 """
-                SELECT route_name, cluster_id, route_order, match_path, match_hosts, is_enabled
+                SELECT route_name, cluster_id, route_order, match_path, match_hosts, is_enabled, require_token, bypass_path_patterns
                 FROM dbo.proxy_route
                 WHERE (@includeDisabled = 1 OR is_enabled = 1)
                 ORDER BY route_order, route_name;
@@ -70,7 +70,9 @@ public sealed class ReverseProxyConfigDao : IReverseProxyConfigDao
                     reader.GetInt32(2),
                     reader.IsDBNull(3) ? null : reader.GetString(3),
                     reader.IsDBNull(4) ? null : reader.GetString(4),
-                    reader.GetBoolean(5)),
+                    reader.GetBoolean(5),
+                    reader.GetBoolean(6),
+                    reader.IsDBNull(7) ? null : reader.GetString(7)),
                 new { includeDisabled = includeDisabled ? 1 : 0 });
 
             _logger.Info(profiler.StopLog("params: includeDisabled={IncludeDisabled}, result={@Result}"), includeDisabled, result);
@@ -188,13 +190,15 @@ public sealed class ReverseProxyConfigDao : IReverseProxyConfigDao
                         match_path = @matchPath,
                         match_hosts = @matchHosts,
                         is_enabled = @isEnabled,
+                        require_token = @requireToken,
+                        bypass_path_patterns = @bypassPathPatterns,
                         updated_at = SYSUTCDATETIME()
                     WHERE route_name = @routeName;
                 END
                 ELSE
                 BEGIN
-                    INSERT INTO dbo.proxy_route (route_name, cluster_id, route_order, match_path, match_hosts, is_enabled)
-                    VALUES (@routeName, @clusterId, @routeOrder, @matchPath, @matchHosts, @isEnabled);
+                    INSERT INTO dbo.proxy_route (route_name, cluster_id, route_order, match_path, match_hosts, is_enabled, require_token, bypass_path_patterns)
+                    VALUES (@routeName, @clusterId, @routeOrder, @matchPath, @matchHosts, @isEnabled, @requireToken, @bypassPathPatterns);
                 END;
                 """,
                 new
@@ -202,9 +206,11 @@ public sealed class ReverseProxyConfigDao : IReverseProxyConfigDao
                     routeName = route.RouteName,
                     clusterId = route.ClusterId,
                     routeOrder = route.Order,
-                    matchPath = (object?)route.MatchPath ?? DBNull.Value,
-                    matchHosts = (object?)route.MatchHosts ?? DBNull.Value,
-                    isEnabled = route.IsEnabled ? 1 : 0
+                    matchPath = Util.IsEmpty(route.MatchPath) ? DBNull.Value : (object)route.MatchPath!,
+                    matchHosts = Util.IsEmpty(route.MatchHosts) ? DBNull.Value : (object)route.MatchHosts!,
+                    isEnabled = route.IsEnabled ? 1 : 0,
+                    requireToken = route.RequireToken ? 1 : 0,
+                    bypassPathPatterns = Util.IsEmpty(route.BypassPathPatterns) ? DBNull.Value : (object)route.BypassPathPatterns!.Trim()
                 });
 
             _logger.Info(profiler.StopLog("params: route={@Route}, result={Result}"), route, result);

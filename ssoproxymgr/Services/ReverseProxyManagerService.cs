@@ -1,6 +1,8 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using gd.Core;
 using gd.Util;
 using NLog;
 using ssoproxymgr.Models;
@@ -53,7 +55,9 @@ public sealed class ReverseProxyManagerService
                     Order = x.Order,
                     MatchPath = x.MatchPath,
                     MatchHosts = x.MatchHosts,
-                    IsEnabled = x.IsEnabled
+                    IsEnabled = x.IsEnabled,
+                    RequireToken = x.RequireToken,
+                    BypassPathPatterns = x.BypassPathPatterns
                 })
                 .ToList();
 
@@ -86,8 +90,10 @@ public sealed class ReverseProxyManagerService
         {
             if (payload is null)
             {
-                throw new ArgumentNullException(nameof(payload));
+                throw new GDException(GDExCode.InvalidInput, "反向代理設定內容不可為空。");
             }
+
+            ValidateRouteBypassPatterns(payload.Routes);
 
             foreach (var cluster in payload.Clusters)
             {
@@ -114,7 +120,9 @@ public sealed class ReverseProxyManagerService
                     route.Order,
                     route.MatchPath,
                     route.MatchHosts,
-                    route.IsEnabled));
+                    route.IsEnabled,
+                    route.RequireToken,
+                    Util.IsEmpty(route.BypassPathPatterns) ? null : route.BypassPathPatterns!.Trim()));
             }
 
             _logger.Info(profiler.StopLog("params: payload={@Payload}, result=void"), payload);
@@ -238,6 +246,47 @@ public sealed class ReverseProxyManagerService
             .ToList();
 
         return urls.Count > 0 ? urls : new[] { "http://localhost:5000" };
+    }
+
+    private static void ValidateRouteBypassPatterns(IEnumerable<ReverseProxyRouteModel>? routes)
+    {
+        if (routes is null)
+        {
+            return;
+        }
+
+        var errors = new List<string>();
+        foreach (var route in routes)
+        {
+            if (Util.IsEmpty(route.BypassPathPatterns))
+            {
+                continue;
+            }
+
+            var lines = route.BypassPathPatterns!.Split(new[] { '\r', '\n' }, StringSplitOptions.None);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var trimmed = lines[i].Trim();
+                if (Util.IsEmpty(trimmed))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    _ = new Regex(trimmed, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                }
+                catch (ArgumentException ex)
+                {
+                    errors.Add($"Route「{route.RouteName}」第 {i + 1} 行 Regex 語法錯誤（{trimmed}）：{ex.Message}");
+                }
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new GDException(GDExCode.InvalidInput, string.Join("；", errors));
+        }
     }
 
     private sealed class PublishApiResponse

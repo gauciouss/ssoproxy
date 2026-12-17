@@ -54,6 +54,37 @@
             accent-color: #9a55ff;
         }
 
+        .cell-textarea {
+            width: 100%;
+            min-width: 220px;
+            padding: 6px 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 0.8125rem;
+            font-family: Consolas, Menlo, Monaco, monospace;
+            background: #ffffff;
+            color: #1f2937;
+            resize: vertical;
+            line-height: 1.4;
+        }
+
+        .cell-textarea:focus {
+            outline: none;
+            border-color: #9a55ff;
+            box-shadow: 0 0 0 2px rgba(154, 85, 255, 0.18);
+        }
+
+        .cell-textarea:disabled {
+            background: #f1f5f9;
+            color: #94a3b8;
+            cursor: not-allowed;
+        }
+
+        .cell-textarea.input-invalid {
+            border-color: #dc2626;
+            background: #fef2f2;
+        }
+
         .json-preview-box {
             background: #0f172a;
             color: #e2e8f0;
@@ -64,6 +95,27 @@
             max-height: 60vh;
             overflow: auto;
             white-space: pre;
+        }
+
+        .result-modal-icon {
+            font-size: 1.5rem;
+            line-height: 1;
+            flex-shrink: 0;
+        }
+
+        .result-modal-icon.is-success {
+            color: #15803d;
+        }
+
+        .result-modal-icon.is-error {
+            color: #dc2626;
+        }
+
+        .result-modal-message {
+            white-space: pre-wrap;
+            word-break: break-word;
+            line-height: 1.6;
+            color: #1f2937;
         }
     </style>
 }
@@ -180,6 +232,8 @@
                         <th style="width: 110px;">Order</th>
                         <th>Match Path</th>
                         <th>Match Hosts</th>
+                        <th class="col-enabled">需驗證 Token</th>
+                        <th>免驗證 Path Pattern（Regex）</th>
                         <th class="col-enabled">啟用</th>
                         <th class="col-action">操作</th>
                     </tr>
@@ -211,6 +265,28 @@
     </div>
 </div>
 
+<!-- 操作結果提示 Modal -->
+<div class="modal fade" id="actionResultModal" tabindex="-1" aria-labelledby="actionResultModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold d-flex align-items-center gap-2 mb-0" id="actionResultModalTitle">
+                    <i id="actionResultModalIcon" class="mdi mdi-check-circle result-modal-icon is-success"></i>
+                    <span id="actionResultModalTitleText">操作完成</span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+            </div>
+            <div class="modal-body">
+                <div id="actionResultModalMessage" class="result-modal-message"></div>
+                <div id="actionResultModalTime" class="small text-muted mt-3"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-gradient-primary btn-sm" id="actionResultModalConfirmBtn" data-bs-dismiss="modal">確定</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 @section Scripts {
     <script>
         (function () {
@@ -232,6 +308,12 @@
             const copyJsonBtn = document.getElementById('copyJsonBtn');
             const jsonPreviewModalEl = document.getElementById('jsonPreviewModal');
             const jsonPreviewContent = document.getElementById('jsonPreviewContent');
+            const actionResultModalEl = document.getElementById('actionResultModal');
+            const actionResultModalIcon = document.getElementById('actionResultModalIcon');
+            const actionResultModalTitleText = document.getElementById('actionResultModalTitleText');
+            const actionResultModalMessage = document.getElementById('actionResultModalMessage');
+            const actionResultModalTime = document.getElementById('actionResultModalTime');
+            const actionResultModalConfirmBtn = document.getElementById('actionResultModalConfirmBtn');
 
             function setStatus(message, type) {
                 statusBox.textContent = message;
@@ -277,6 +359,21 @@
                     }
                 });
                 return input;
+            }
+
+            function createTextarea({ value = '', placeholder = '', field, rows = 2 }) {
+                const textarea = document.createElement('textarea');
+                textarea.className = 'cell-textarea';
+                textarea.rows = rows;
+                textarea.dataset.field = field;
+                textarea.value = value ?? '';
+                if (placeholder) {
+                    textarea.placeholder = placeholder;
+                }
+                textarea.addEventListener('input', () => {
+                    textarea.classList.remove('input-invalid');
+                });
+                return textarea;
             }
 
             function createCheckbox(checked, field) {
@@ -468,17 +565,43 @@
                     placeholder: '例如 test1.gd.com'
                 }));
 
+                const isRequireToken = pick(item, 'requireToken', 'RequireToken', true) !== false;
+                const tdRequireToken = document.createElement('td');
+                tdRequireToken.className = 'col-enabled';
+                const requireTokenCheckbox = createCheckbox(isRequireToken, 'requireToken');
+                tdRequireToken.appendChild(requireTokenCheckbox);
+
+                const defaultPatternPlaceholder = '每行一筆 Regex，例如：\n^/public/.*$';
+                const publicRoutePlaceholder = '整條路由已免驗證 Token';
+                const tdBypassPatterns = document.createElement('td');
+                const bypassTextarea = createTextarea({
+                    field: 'bypassPathPatterns',
+                    value: pick(item, 'bypassPathPatterns', 'BypassPathPatterns', ''),
+                    placeholder: isRequireToken ? defaultPatternPlaceholder : publicRoutePlaceholder,
+                    rows: 2
+                });
+                bypassTextarea.disabled = !isRequireToken;
+                requireTokenCheckbox.addEventListener('change', () => {
+                    const required = requireTokenCheckbox.checked;
+                    bypassTextarea.disabled = !required;
+                    bypassTextarea.placeholder = required ? defaultPatternPlaceholder : publicRoutePlaceholder;
+                    if (!required) {
+                        bypassTextarea.classList.remove('input-invalid');
+                    }
+                });
+                tdBypassPatterns.appendChild(bypassTextarea);
+
                 const tdEnabled = document.createElement('td');
                 tdEnabled.className = 'col-enabled';
                 tdEnabled.appendChild(createCheckbox(pick(item, 'isEnabled', 'IsEnabled', true), 'isEnabled'));
 
                 const tdAction = document.createElement('td');
                 tdAction.className = 'col-action';
-                tdAction.appendChild(createDeleteButton(routesBody, 7, updateCounts));
+                tdAction.appendChild(createDeleteButton(routesBody, 9, updateCounts));
 
-                tr.append(tdRouteName, tdClusterId, tdOrder, tdMatchPath, tdMatchHosts, tdEnabled, tdAction);
+                tr.append(tdRouteName, tdClusterId, tdOrder, tdMatchPath, tdMatchHosts, tdRequireToken, tdBypassPatterns, tdEnabled, tdAction);
                 routesBody.appendChild(tr);
-                ensureEmptyState(routesBody, 7);
+                ensureEmptyState(routesBody, 9);
                 updateCounts();
                 return tr;
             }
@@ -498,7 +621,7 @@
 
                 ensureEmptyState(clustersBody, 4);
                 ensureEmptyState(destinationsBody, 5);
-                ensureEmptyState(routesBody, 7);
+                ensureEmptyState(routesBody, 9);
                 updateCounts();
                 refreshClusterOptions();
             }
@@ -588,6 +711,8 @@
                     const orderInput = row.querySelector('[data-field="order"]');
                     const matchPathInput = row.querySelector('[data-field="matchPath"]');
                     const matchHostsInput = row.querySelector('[data-field="matchHosts"]');
+                    const requireTokenInput = row.querySelector('[data-field="requireToken"]');
+                    const bypassPatternsInput = row.querySelector('[data-field="bypassPathPatterns"]');
                     const enabledInput = row.querySelector('[data-field="isEnabled"]');
 
                     const routeName = routeNameInput.value.trim();
@@ -596,6 +721,8 @@
                     const order = rawOrder === '' ? 100 : Number(rawOrder);
                     const matchPath = matchPathInput.value.trim();
                     const matchHosts = matchHostsInput.value.trim();
+                    const requireToken = requireTokenInput.checked;
+                    const bypassPathPatterns = bypassPatternsInput.value.trim();
 
                     if (!routeName) {
                         routeNameInput.classList.add('input-invalid');
@@ -617,12 +744,31 @@
                         errors.push(`Routes 第 ${rowNo} 列 Order 必須為整數`);
                     }
 
+                    if (bypassPathPatterns) {
+                        const patternLines = bypassPathPatterns.split(/\r?\n/);
+                        for (let lineIdx = 0; lineIdx < patternLines.length; lineIdx++) {
+                            const line = patternLines[lineIdx].trim();
+                            if (!line) {
+                                continue;
+                            }
+                            try {
+                                new RegExp(line);
+                            } catch (regexErr) {
+                                bypassPatternsInput.classList.add('input-invalid');
+                                errors.push(`Routes 第 ${rowNo} 列免驗證 Path Pattern 第 ${lineIdx + 1} 行 Regex 語法錯誤：${regexErr.message}`);
+                                break;
+                            }
+                        }
+                    }
+
                     routes.push({
                         routeName,
                         clusterId,
                         order,
                         matchPath: matchPath || null,
                         matchHosts: matchHosts || null,
+                        requireToken,
+                        bypassPathPatterns: bypassPathPatterns || null,
                         isEnabled: enabledInput.checked
                     });
                 });
@@ -653,29 +799,87 @@
                 setStatus('設定已從資料庫載入完成', 'success');
             }
 
+            function showResultModal({ success, title, message, onHidden }) {
+                actionResultModalIcon.className = success
+                    ? 'mdi mdi-check-circle result-modal-icon is-success'
+                    : 'mdi mdi-alert-circle result-modal-icon is-error';
+                actionResultModalTitleText.textContent = title || (success ? '操作成功' : '操作失敗');
+                actionResultModalTitleText.style.color = success ? '#15803d' : '#dc2626';
+                actionResultModalMessage.textContent = message || '';
+                actionResultModalTime.textContent = `執行時間：${window.mgrUtils.formatDateTime(new Date())}`;
+                actionResultModalConfirmBtn.className = success
+                    ? 'btn btn-gradient-primary btn-sm'
+                    : 'btn btn-danger btn-sm';
+
+                if (typeof onHidden === 'function') {
+                    actionResultModalEl.addEventListener('hidden.bs.modal', onHidden, { once: true });
+                }
+
+                const modal = bootstrap.Modal.getOrCreateInstance(actionResultModalEl);
+                modal.show();
+            }
+
             async function saveConfig(publish) {
+                const actionLabel = publish ? '發佈到 ssoproxy' : '儲存到資料庫';
                 const { valid, errors, payload } = collectAndValidatePayload();
                 if (!valid) {
                     setStatus('驗證失敗：' + errors[0], 'error');
-                    const firstInvalid = document.querySelector('.input-invalid');
-                    if (firstInvalid) {
-                        firstInvalid.focus();
-                    }
+                    showResultModal({
+                        success: false,
+                        title: `${actionLabel}失敗`,
+                        message: errors.join('\n'),
+                        onHidden: () => {
+                            const firstInvalid = document.querySelector('.input-invalid');
+                            if (firstInvalid) {
+                                firstInvalid.focus();
+                            }
+                        }
+                    });
                     return;
                 }
 
+                const activeBtn = publish ? publishBtn : saveBtn;
+                const originalBtnHtml = activeBtn.innerHTML;
+                activeBtn.innerHTML = publish
+                    ? '<i class="mdi mdi-loading mdi-spin me-1"></i>發佈中...'
+                    : '<i class="mdi mdi-loading mdi-spin me-1"></i>儲存中...';
                 setBusy(true);
                 setStatus(publish ? '正在發佈到 ssoproxy...' : '正在儲存到資料庫...', '');
-                const endpoint = publish ? '/api/proxy/publish' : '/api/proxy/save';
-                const result = await window.mgrUtils.callJsonApi(endpoint, 'POST', payload);
-                setBusy(false);
 
-                if (!result.ok) {
-                    setStatus('操作失敗：' + result.message, 'error');
+                let result;
+                try {
+                    const endpoint = publish ? '/api/proxy/publish' : '/api/proxy/save';
+                    result = await window.mgrUtils.callJsonApi(endpoint, 'POST', payload);
+                } finally {
+                    activeBtn.innerHTML = originalBtnHtml;
+                    setBusy(false);
+                }
+
+                if (result.status === 401) {
+                    setStatus(result.message || '未登入或連線已逾時，正在導向登入頁面。', 'error');
                     return;
                 }
 
-                setStatus(publish ? '已儲存並發佈至 ssoproxy 成功' : '已儲存至資料庫', 'success');
+                if (!result.ok || result.data?.success === false) {
+                    const errorMessage = result.data?.message || result.message || '發生未知錯誤，請稍後再試。';
+                    setStatus(`${actionLabel}失敗：${errorMessage}`, 'error');
+                    showResultModal({
+                        success: false,
+                        title: `${actionLabel}失敗`,
+                        message: errorMessage
+                    });
+                    return;
+                }
+
+                const successMessage = publish
+                    ? '已成功儲存設定並發佈至 ssoproxy。'
+                    : '已成功將設定儲存至資料庫。';
+                setStatus(`${successMessage}（${window.mgrUtils.formatDateTime(new Date())}）`, 'success');
+                showResultModal({
+                    success: true,
+                    title: `${actionLabel}成功`,
+                    message: successMessage
+                });
             }
 
             viewJsonBtn.addEventListener('click', () => {
@@ -705,7 +909,7 @@
             });
 
             document.getElementById('addRouteBtn').addEventListener('click', () => {
-                const row = appendRouteRow({ order: 100, isEnabled: true });
+                const row = appendRouteRow({ order: 100, isEnabled: true, requireToken: true, bypassPathPatterns: '' });
                 row.querySelector('[data-field="routeName"]')?.focus();
             });
 
