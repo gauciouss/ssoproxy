@@ -17,6 +17,7 @@ if (Util.IsEmpty(builder.Configuration.GetConnectionString("MSSQL")))
     var mssqlPassword = Environment.GetEnvironmentVariable("MSSQL_PASSWORD");
     var mssqlDatabase = Environment.GetEnvironmentVariable("MSSQL_DATABASE");
     var trustServerCert = Environment.GetEnvironmentVariable("MSSQL_TRUST_SERVER_CERTIFICATE");
+    var encryptDb = Environment.GetEnvironmentVariable("MSSQL_ENCRYPT");
 
     if (!Util.IsEmpty(sqlServerAddr) && !Util.IsEmpty(mssqlUser) && !Util.IsEmpty(mssqlPassword))
     {
@@ -24,9 +25,12 @@ if (Util.IsEmpty(builder.Configuration.GetConnectionString("MSSQL")))
         var trustCertValue = string.Equals(trustServerCert?.Trim(), "true", StringComparison.OrdinalIgnoreCase)
             ? "True"
             : "False";
+        var encryptValue = string.Equals(encryptDb?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
+            ? "False"
+            : "True";
 
-        var composedConnStr =
-            $"Server={sqlServerAddr!.Trim()};Database={dbName};User Id={mssqlUser!.Trim()};Password={mssqlPassword};TrustServerCertificate={trustCertValue};Encrypt=True;MultipleActiveResultSets=True;";
+        var composedConnStr = $"Server={sqlServerAddr!.Trim()};Database={dbName};User Id={mssqlUser!.Trim()};Password={mssqlPassword};TrustServerCertificate={trustCertValue};Encrypt={encryptValue};MultipleActiveResultSets=True;";        
+        Logger.Info("MSSQL Connection String: {ConnectionString}", composedConnStr);
 
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
