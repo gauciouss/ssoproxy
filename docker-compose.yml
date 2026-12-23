@@ -58,7 +58,7 @@ services:
         sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
     volumes:
       - ./ssoproxy/logs:/app/logs
-      - ./ssoproxy/appSettings.json:/app/appsettings.json
+      - ./ssoproxy/appsettings.json:/app/appsettings.json
       - ./ssoproxy/nlog.config:/app/nlog.config
       - ./ssoproxy/Views:/app/Views
       - ssoproxy-dp-keys:/app/dp-keys
@@ -113,7 +113,7 @@ services:
         sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
     volumes:
       - ./ssoproxy/logs:/app/logs
-      - ./ssoproxy/appSettings.json:/app/appsettings.json
+      - ./ssoproxy/appsettings.json:/app/appsettings.json
       - ./ssoproxy/nlog.config:/app/nlog.config
       - ./ssoproxy/Views:/app/Views
       - ssoproxy-dp-keys:/app/dp-keys

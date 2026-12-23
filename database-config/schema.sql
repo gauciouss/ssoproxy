@@ -354,7 +354,7 @@ EXEC sys.sp_addextendedproperty @name = N'MS_Description',
 
 EXEC sys.sp_addextendedproperty @name = N'MS_Description',
 @value = N'建立時間（UTC）',
-@level0type = N'SC  HEMA',
+@level0type = N'SCHEMA',
 @level0name = N'dbo',
 @level1type = N'TABLE',
 @level1name = N'bulletin_board',
@@ -581,30 +581,15 @@ INSERT INTO
         sort_order,
         is_enabled
     )
-VALUES (
-        N'STK',
-        N'證券',
-        10,
-        1
-    ),
-    (
-        N'FUT',
-        N'期權',
-        20,
-        1
-    ),
+VALUES (N'STK', N'證券', 10, 1),
+    (N'FUT', N'期權', 20, 1),
     (
         N'SUBBROKERAGE',
         N'複委託',
         30,
         1
     ),
-    (
-        N'FINANCE',
-        N'財管',
-        40,
-        1
-    );
+    (N'FINANCE', N'財管', 40, 1);
 
 -- 既有資料表欄位升級（Idempotent：為既有 dbo.proxy_route 補齊 require_token 與 bypass_path_patterns）
 IF COL_LENGTH(N'dbo.proxy_route', N'require_token') IS NULL
