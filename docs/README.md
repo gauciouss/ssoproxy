@@ -49,6 +49,7 @@
 | `captcha-service` | 獨立圖形驗證碼服務 | [requirements](./requirements/captcha-service.md) | [sa](./sa/captcha-service-sa.md) | [sd](./sd/captcha-service-sd.md) | [test-cases](./testing/captcha-service-test-cases.md) | 已實作 |
 | `refresh-token` | Refresh Token 與過期通知 | [requirements](./requirements/refresh-token.md) | [sa](./sa/refresh-token-sa.md) | [sd](./sd/refresh-token-sd.md) | [test-cases](./testing/refresh-token-test-cases.md) | 已實作 |
 | `e2e-playwright` | 全系統 Playwright E2E 測試 | — | — | — | [test-cases](./testing/e2e-playwright-test-cases.md) | 已實作 |
+| `stress-test` | 全系統壓力測試計劃與 k6 套件 | — | — | — | [stress-test-plan](./testing/stress-test-plan.md) | 已規劃 |
 
 ---
 

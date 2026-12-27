@@ -176,7 +176,7 @@ F5 作為本系統的外部邊界防線，除負載平衡外，還承擔 **TLS �
 
 ### 4.2 自建 3 節點 Redis Sentinel HA 叢集規劃
 
-PoC 環境的 `docker-compose.yml` 僅有 2 個 Sentinel 且 `quorum = 2`，當任一節點故障時將無法達成多數決而喪失自動故障切換能力。正式環境必須部署 **3 節點奇數架構**。
+若僅部署 2 個 Sentinel 且 `quorum = 2`，當任一節點故障時將無法達成多數決而喪失自動故障切換能力。因此本專案 PoC 的 `docker-compose.yml` 與正式環境皆採 **3 節點奇數架構（`quorum = 2`）**。
 
 #### A. 主機佈局選項
 - **推薦佈局（獨立 3 台 Redis Linux VM）**：

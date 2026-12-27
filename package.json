@@ -16,7 +16,19 @@
     "e2e:slow": "playwright test --project=slow-expiry",
     "e2e:ui": "playwright test --ui",
     "e2e:headed": "playwright test --project=parallel-chromium --project=serial-revoke --project=serial-crud --headed",
-    "e2e:report": "playwright show-report"
+    "e2e:report": "playwright show-report",
+    "load:up": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up -d --build",
+    "load:down": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner down",
+    "load:proxy": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=load k6 run /loadtest/k6/scenarios/01-proxy-yarp.js",
+    "load:auth": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=load k6 run /loadtest/k6/scenarios/02-auth-refresh.js",
+    "load:captcha": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=load k6 run /loadtest/k6/scenarios/03-captcha-capacity.js",
+    "load:ratelimit": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm --no-deps k6 run /loadtest/k6/scenarios/04-captcha-ratelimit.js",
+    "load:etreasury": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=load k6 run /loadtest/k6/scenarios/05-etreasury-ssr.js",
+    "load:mixed": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=load k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
+    "load:stress": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=stress k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
+    "load:spike": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=spike k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
+    "load:soak": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=soak k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
+    "load:chaos": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=chaos k6 run /loadtest/k6/scenarios/06-mixed-workload.js"
   },
   "repository": {
     "type": "git",

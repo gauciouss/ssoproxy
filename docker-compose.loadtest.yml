@@ -1,0 +1,65 @@
+# ==========================================
+# Docker Compose Load Test Override
+# 搭配 docker-compose.yml 使用：
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up -d --build
+#
+# 功能說明：
+# 1. 掛載 f5-ltm.loadtest.conf（放寬限流、啟用 upstream keepalive、開放內網 /nginx_status）
+# 2. 啟用 captchaservice Testing 固定碼並放寬雙層限流，供純容量壓測使用（3 節點 Sentinel HA 沿用基底 docker-compose.yml）
+# 3. 為各服務設定可重現的 CPU / RAM 上限
+# 4. 提供選配 k6 runner（--profile runner）
+# ==========================================
+
+services:
+  sso-poc-nginx:
+    cpus: "1.0"
+    mem_limit: 512m
+    volumes:
+      - ./f5-config/f5-ltm.loadtest.conf:/etc/nginx/conf.d/default.conf:ro
+
+  sso-poc-proxy1:
+    cpus: "2.0"
+    mem_limit: 1024m
+    environment:
+      Jwe__TokenExpiryMinutes: ${LOADTEST_TOKEN_EXPIRY_MINUTES:-30}
+
+  sso-poc-proxy2:
+    cpus: "2.0"
+    mem_limit: 1024m
+    environment:
+      Jwe__TokenExpiryMinutes: ${LOADTEST_TOKEN_EXPIRY_MINUTES:-30}
+
+  sso-poc-captcha:
+    cpus: "1.0"
+    mem_limit: 512m
+    environment:
+      ASPNETCORE_ENVIRONMENT: Testing
+      CaptchaService__Testing__FixedCode: ${LOADTEST_CAPTCHA_CODE:-2468}
+      CaptchaService__RateLimit__IpLimitPerWindow: ${LOADTEST_CAPTCHA_IP_LIMIT:-100000}
+      CaptchaService__Apps__0__AppLimitPerWindow: ${LOADTEST_CAPTCHA_APP_LIMIT:-100000}
+
+  sso-poc-redis-master:
+    cpus: "1.0"
+    mem_limit: 1024m
+
+  sso-poc-redis-slave:
+    cpus: "1.0"
+    mem_limit: 1024m
+
+  etreasury:
+    cpus: "2.0"
+    mem_limit: 1024m
+
+  k6:
+    image: grafana/k6:latest
+    profiles: ["runner"]
+    working_dir: /loadtest
+    volumes:
+      - ./loadtest:/loadtest
+    extra_hosts:
+      - "test.gd.com:172.31.254.10"
+      - "test1.gd.com:172.31.254.10"
+      - "test2.gd.com:172.31.254.10"
+      - "test3.gd.com:172.31.254.10"
+    networks:
+      - sso-poc-secure-net

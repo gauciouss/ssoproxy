@@ -419,7 +419,7 @@ location = /captcha/api/v1/challenges {
 * 新增服務 `sso-poc-captcha`：
   * 固定內部 IP：`172.31.254.13`（位於 `sso-poc-secure-net`），不對宿主機暴露公開 Port（外部統一經由 `sso-poc-nginx` 存取公開路徑）。
   * `healthcheck`：`wget -q --spider http://127.0.0.1:8080/health || exit 1`。
-  * `depends_on`：`sso-poc-sentinel1`、`sso-poc-sentinel2`。
+  * `depends_on`：`sso-poc-sentinel1`、`sso-poc-sentinel2`、`sso-poc-sentinel3`。
 * `sso-poc-nginx` 新增 `depends_on: sso-poc-captcha (condition: service_healthy)`。
 * `sso-poc-proxy1` / `sso-poc-proxy2` 注入 `CaptchaService__InternalBaseUrl`、`CaptchaService__ApiKey=${CAPTCHA_SSOPROXY_API_KEY}`、`CaptchaService__PublicGeneratePath=/captcha/api/v1/challenges`。
 * `.env.example` 新增 `CAPTCHA_SSOPROXY_API_KEY=<32+ chars random secret>`。

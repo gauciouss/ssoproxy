@@ -55,7 +55,7 @@ services:
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
       ConnectionStrings__Redis: >-
-        sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
+        sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,sso-poc-sentinel3:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
     volumes:
       - ./ssoproxy/logs:/app/logs
       - ./ssoproxy/appsettings.json:/app/appsettings.json
@@ -66,6 +66,8 @@ services:
       sso-poc-sentinel1:
         condition: service_started
       sso-poc-sentinel2:
+        condition: service_started
+      sso-poc-sentinel3:
         condition: service_started
       sso-poc-captcha:
         condition: service_healthy
@@ -110,7 +112,7 @@ services:
       ConnectionStrings__MSSQL: >-
         Server=${SQLSERVER_ADDR};Database=sso;User Id=${MSSQL_APP_USER};Password=${MSSQL_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;
       ConnectionStrings__Redis: >-
-        sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
+        sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,sso-poc-sentinel3:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
     volumes:
       - ./ssoproxy/logs:/app/logs
       - ./ssoproxy/appsettings.json:/app/appsettings.json
@@ -121,6 +123,8 @@ services:
       sso-poc-sentinel1:
         condition: service_started
       sso-poc-sentinel2:
+        condition: service_started
+      sso-poc-sentinel3:
         condition: service_started
       sso-poc-captcha:
         condition: service_healthy
@@ -149,7 +153,7 @@ services:
       AllowedHosts: ${CAPTCHA_ALLOWED_HOSTS:-localhost;127.0.0.1;*.gd.com;sso-poc-captcha;captcha_service_pool}
       CaptchaService__Apps__0__ApiKey: ${CAPTCHA_SSOPROXY_API_KEY:?CAPTCHA_SSOPROXY_API_KEY must be set}
       ConnectionStrings__Redis: >-
-        sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
+        sso-poc-sentinel1:26379,sso-poc-sentinel2:26379,sso-poc-sentinel3:26379,password=${REDIS_PASSWORD},serviceName=mymaster,abortConnect=false
     volumes:
       - ./captchaservice/logs:/app/logs
       - ./captchaservice/appsettings.json:/app/appsettings.json:ro
@@ -158,6 +162,8 @@ services:
       sso-poc-sentinel1:
         condition: service_started
       sso-poc-sentinel2:
+        condition: service_started
+      sso-poc-sentinel3:
         condition: service_started
     networks:
       sso-poc-secure-net:
@@ -247,6 +253,21 @@ services:
       - ./redis-config:/usr/local/etc/redis
     depends_on:
       - sso-poc-redis-slave
+    links:
+      - sso-poc-redis-master:redis-master
+    networks:
+      - sso-poc-secure-net
+
+  sso-poc-sentinel3:
+    image: redis:7.2-alpine
+    container_name: sso-poc-sentinel-3
+    restart: always
+    command: >-
+      sh -c "cp /usr/local/etc/redis/sentinel.conf /data/sentinel.conf && redis-server /data/sentinel.conf --sentinel"
+    volumes:
+      - ./redis-config:/usr/local/etc/redis
+    depends_on:
+      - sso-poc-redis-master
     links:
       - sso-poc-redis-master:redis-master
     networks:
