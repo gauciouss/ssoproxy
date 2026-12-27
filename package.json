@@ -28,7 +28,10 @@
     "load:stress": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=stress k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
     "load:spike": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=spike k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
     "load:soak": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=soak k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
-    "load:chaos": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=chaos k6 run /loadtest/k6/scenarios/06-mixed-workload.js"
+    "load:chaos": "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile runner run --rm -e PROFILE=chaos k6 run /loadtest/k6/scenarios/06-mixed-workload.js",
+    "load:single-capacity": "./loadtest/scripts/run-single-capacity.sh",
+    "load:single-capacity:1c512m": "./loadtest/scripts/run-single-capacity.sh --cpus 1.0 --mem 512m",
+    "load:single-capacity:2c1g": "./loadtest/scripts/run-single-capacity.sh --cpus 2.0 --mem 1024m"
   },
   "repository": {
     "type": "git",

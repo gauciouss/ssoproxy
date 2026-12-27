@@ -12,26 +12,26 @@
 
 services:
   sso-poc-nginx:
-    cpus: "1.0"
-    mem_limit: 512m
+    cpus: "${LOADTEST_NGINX_CPUS:-1.0}"
+    mem_limit: ${LOADTEST_NGINX_MEM:-512m}
     volumes:
       - ./f5-config/f5-ltm.loadtest.conf:/etc/nginx/conf.d/default.conf:ro
 
   sso-poc-proxy1:
-    cpus: "2.0"
-    mem_limit: 1024m
+    cpus: "${LOADTEST_PROXY_CPUS:-2.0}"
+    mem_limit: ${LOADTEST_PROXY_MEM:-1024m}
     environment:
       Jwe__TokenExpiryMinutes: ${LOADTEST_TOKEN_EXPIRY_MINUTES:-30}
 
   sso-poc-proxy2:
-    cpus: "2.0"
-    mem_limit: 1024m
+    cpus: "${LOADTEST_PROXY_CPUS:-2.0}"
+    mem_limit: ${LOADTEST_PROXY_MEM:-1024m}
     environment:
       Jwe__TokenExpiryMinutes: ${LOADTEST_TOKEN_EXPIRY_MINUTES:-30}
 
   sso-poc-captcha:
-    cpus: "1.0"
-    mem_limit: 512m
+    cpus: "${LOADTEST_CAPTCHA_CPUS:-1.0}"
+    mem_limit: ${LOADTEST_CAPTCHA_MEM:-512m}
     environment:
       ASPNETCORE_ENVIRONMENT: Testing
       CaptchaService__Testing__FixedCode: ${LOADTEST_CAPTCHA_CODE:-2468}
@@ -39,21 +39,24 @@ services:
       CaptchaService__Apps__0__AppLimitPerWindow: ${LOADTEST_CAPTCHA_APP_LIMIT:-100000}
 
   sso-poc-redis-master:
-    cpus: "1.0"
-    mem_limit: 1024m
+    cpus: "${LOADTEST_REDIS_CPUS:-1.0}"
+    mem_limit: ${LOADTEST_REDIS_MEM:-1024m}
 
   sso-poc-redis-slave:
-    cpus: "1.0"
-    mem_limit: 1024m
+    cpus: "${LOADTEST_REDIS_CPUS:-1.0}"
+    mem_limit: ${LOADTEST_REDIS_MEM:-1024m}
 
   etreasury:
-    cpus: "2.0"
-    mem_limit: 1024m
+    cpus: "${LOADTEST_ETREASURY_CPUS:-2.0}"
+    mem_limit: ${LOADTEST_ETREASURY_MEM:-1024m}
 
   k6:
     image: grafana/k6:latest
     profiles: ["runner"]
     working_dir: /loadtest
+    environment:
+      PROXY_CPUS: ${LOADTEST_PROXY_CPUS:-2.0}
+      PROXY_MEM: ${LOADTEST_PROXY_MEM:-1024m}
     volumes:
       - ./loadtest:/loadtest
     extra_hosts:

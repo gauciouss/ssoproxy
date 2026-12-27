@@ -89,6 +89,7 @@ flowchart LR
 | `PERF-TC-12` | [06-mixed-workload.js](../../loadtest/k6/scenarios/06-mixed-workload.js) | `load` (`ENABLE_BROWSER_LOGIN=true`) | 容量模式 | 混合流量中之 5% 登入週期改走真實瀏覽器 `SsoLogin` + CAPTCHA 核銷流程 |
 | `PERF-TC-13` | Track B F5 + [06-mixed-workload.js](../../loadtest/k6/scenarios/06-mixed-workload.js) | `load` (`USERS_CSV`) | 正式驗收 | 預備/正式環境多帳號 CSV 排除 Hot-Key 後之 200~500 RPS 基準驗收 |
 | `PERF-TC-14` | Track B F5 + [04-captcha-ratelimit.js](../../loadtest/k6/scenarios/04-captcha-ratelimit.js) | 專屬雙場景 | 正式驗收 | 正式 F5 邊界 `403` 封鎖與限流隔離驗收 |
+| `PERF-TC-15` | [07-single-container-capacity.js](../../loadtest/k6/scenarios/07-single-container-capacity.js) + [run-single-capacity.sh](../../loadtest/scripts/run-single-capacity.sh) | 逐階掃描 | 容量模式（規格參數化） | 直接量測單一 `ssoproxy` container（可參數化 `--cpus` / `--mem`）在 `P95 ≤ 100ms` 且錯誤率 `≤ 0.1%` 條件下之最大穩定 RPS 與 Breakpoint |
 
 ### 3.2 綜合混合流量配比（`06-mixed-workload.js`）
 | 流量類別 | 佔比 | 對應端點與操作 |
@@ -177,6 +178,33 @@ docker compose up -d --build
 npm run load:ratelimit
 ```
 
+### 6.1.1 單一 `ssoproxy` Container 極限容量掃描（`PERF-TC-15`，規格參數化）
+
+此模式會將流量 100% 集中至單一 `sso-poc-proxy-1` container，以獨立階梯逐階統計 `P50 / P90 / P95 / P99 / Actual RPS / Error%`，並於終端機與 HTML 報表最上方直接輸出結論：「在 `P95 ≤ 100ms` 且錯誤率 `≤ 0.1%` 條件下，最大穩定消化量為 `XXX req/s`」：
+
+```bash
+# 預設 2 vCPU / 1024m（直連 sso-poc-proxy1:8080，排除 LB 干擾）
+npm run load:single-capacity:2c1g
+
+# 測試 1 vCPU / 512m 規格
+npm run load:single-capacity:1c512m
+
+# 自訂規格、階梯、負載組成與經過 Nginx LB（自動暫停 proxy-2 並於結束後自動恢復）
+./loadtest/scripts/run-single-capacity.sh \
+  --cpus 1.5 \
+  --mem 768m \
+  --mode lb \
+  --steps 100,200,300,400,500,600,800 \
+  --step-duration 45s \
+  --sla-p95 100 \
+  --workload proxy_and_me
+```
+
+* **可用參數**：`--cpus`、`--mem`、`--mode (direct|lb)`、`--steps`、`--step-duration`、`--step-cooldown`、`--sla-p95`、`--sla-err`、`--workload (proxy_and_me|proxy_only|me_only)`、`--token-pool`、`--skip-recreate`。
+* **環境變數覆寫**：[docker-compose.loadtest.yml](../../docker-compose.loadtest.yml) 亦已將各服務 CPU/RAM 配額參數化（`LOADTEST_PROXY_CPUS`、`LOADTEST_PROXY_MEM`、`LOADTEST_NGINX_CPUS`、`LOADTEST_REDIS_CPUS` 等）。
+* **Track B 單節點驗收**：於 F5 暫時僅保留 1 台 App Node Online，並執行 `k6 run -e SINGLE_TARGET_MODE=lb -e PROXY_CPUS=4.0 -e PROXY_MEM=4096m -e USERS_CSV=./users.csv loadtest/k6/scenarios/07-single-container-capacity.js`。
+* **報表判讀**：開啟 `loadtest/reports/single-<cpus>c-<mem>-<mode>-<ts>-07-single-container-capacity-report.html`，頂端 Verdict 卡片會直接顯示「最大穩定消化量（綠底列）」與「首個瓶頸階梯（紅底列）」；若階梯全數通過，請調高 `--steps` 繼續探索上限。
+
 ### 6.2 Track B：預備 / 正式 Air-gapped 環境執行步驟
 1. **離線工具準備**：於可連網工作站下載對應架構（Linux amd64）之 `k6` 單一執行檔或 `docker save grafana/k6:latest -o k6.tar`，透過核准管道匯入壓測發射機（切勿直接裝於 App Node）。
 2. **維護窗口與安全檢核**：
@@ -264,3 +292,5 @@ npm run load:chaos
 | `YYYY-MM-DD` | Track A (Docker) | `PERF-TC-11` | `150` | — | — | — | — | ⬜ | Redis RTO 秒數 |
 | `YYYY-MM-DD` | Track B (Staging/Prod) | `PERF-TC-13` | `200~500` | — | — | — | — | ⬜ | 多帳號 CSV 正式驗收 |
 | `YYYY-MM-DD` | Track B (Staging/Prod) | `PERF-TC-14` | — | — | — | — | — | ⬜ | 正式 F5 限流隔離驗收 |
+| `YYYY-MM-DD` | Track A (1c/512m) | `PERF-TC-15` | `50→1000` | — | — | — | — | ⬜ | 單一 container P95 ≤ 100ms 最大 RPS |
+| `YYYY-MM-DD` | Track A (2c/1024m) | `PERF-TC-15` | `50→1000` | — | — | — | — | ⬜ | 單一 container P95 ≤ 100ms 最大 RPS |
