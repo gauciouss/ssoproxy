@@ -19,6 +19,15 @@ public interface ITokenService
     bool CheckJWEToken(string token);
 
     /// <summary>
+    /// 嘗試由 JWE Access Token 解析其絕對過期時間（UTC）；若無法解析則回傳 false。
+    /// </summary>
+    bool TryGetTokenExpiryUtc(string token, out DateTimeOffset expiresAtUtc)
+    {
+        expiresAtUtc = default;
+        return false;
+    }
+
+    /// <summary>
     /// 在 Redis 儲存 token 對應的使用者資訊，並同步更新線上 idno 索引
     /// </summary>
     Task AddTokenAsync(string token, string userJson, TimeSpan? expiry = null);

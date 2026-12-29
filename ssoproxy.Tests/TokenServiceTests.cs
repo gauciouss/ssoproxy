@@ -125,6 +125,27 @@ public class TokenServiceTests
     }
 
     /// <summary>
+    /// TC-23：TryGetTokenExpiryUtc 應正確解析含或不含 Bearer 前綴之 JWE 過期時間，並拒絕空白或無效字串。
+    /// </summary>
+    [Fact]
+    public void TryGetTokenExpiryUtc_WithValidJweAndBearerPrefix_ReturnsTrueAndMatchesTokenExpiry()
+    {
+        var tokenService = new TokenService(new InMemoryRedisDatabase(), BuildTestConfiguration());
+        var beforeIssue = DateTimeOffset.UtcNow;
+        var token = tokenService.GenerateJweToken("Y789000130");
+        var afterIssue = DateTimeOffset.UtcNow;
+
+        Assert.True(tokenService.TryGetTokenExpiryUtc(token, out var directExpiry));
+        Assert.InRange(directExpiry, beforeIssue.AddMinutes(29), afterIssue.AddMinutes(31));
+
+        Assert.True(tokenService.TryGetTokenExpiryUtc($"Bearer {token}", out var bearerExpiry));
+        Assert.Equal(directExpiry, bearerExpiry);
+
+        Assert.False(tokenService.TryGetTokenExpiryUtc(string.Empty, out _));
+        Assert.False(tokenService.TryGetTokenExpiryUtc("invalid.token.value", out _));
+    }
+
+    /// <summary>
     /// 測試 `TokenService.GetOnlineIdnosAsync` 方法，當預設頁面大小為 100 時，是否能正確分頁並返回所有有效 IDNO。
     /// </summary>
     /// <returns></returns>

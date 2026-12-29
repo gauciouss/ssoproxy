@@ -965,6 +965,32 @@ public class TokenService : ITokenService
         return _timeProvider.GetUtcNow() <= expiresAtUtc.Value;
     }
 
+    /// <summary>
+    /// 嘗試由 JWE Access Token 解析其絕對過期時間（UTC），供 Header-to-Cookie 橋接對齊 Cookie 過期時間。
+    /// </summary>
+    public bool TryGetTokenExpiryUtc(string token, out DateTimeOffset expiresAtUtc)
+    {
+        expiresAtUtc = default;
+        if (Util.IsEmpty(token))
+        {
+            return false;
+        }
+
+        var rawToken = StripBearerPrefix(token);
+        if (Util.IsEmpty(rawToken))
+        {
+            return false;
+        }
+
+        if (TryReadTokenMetadata(rawToken, out _, out _, out var parsedExpiry) && parsedExpiry.HasValue)
+        {
+            expiresAtUtc = parsedExpiry.Value;
+            return true;
+        }
+
+        return false;
+    }
+
     private string GenerateJweTokenInternal(string idno, TimeSpan expiry)
     {
         var now = _timeProvider.GetUtcNow();

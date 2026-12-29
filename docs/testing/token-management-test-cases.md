@@ -1,8 +1,8 @@
 # Token 管理測試計畫與測試案例文件 (Test Plan & Test Cases)
 
 > **Feature Slug：** `token-management`  
-> **版本 / 日期：** `v1.1` / `2026-12-12`（拆分自 `2026-11-29-token-management-design.md` 並對齊現行測試套件）  
-> **狀態：** `已對應測試程式 (Implemented，待執行記錄)`  
+> **版本 / 日期：** `v1.2` / `2026-12-29`（拆分自 `2026-11-29-token-management-design.md`；新增 `UC-05` Header-to-Cookie 安全橋接測試案例與執行紀錄）  
+> **狀態：** `已通過單元測試驗證 (Verified - 2026-12-29)`  
 > **對應文件：**
 > - 需求：[../requirements/token-management.md](../requirements/token-management.md)
 > - SA：[../sa/token-management-sa.md](../sa/token-management-sa.md)
@@ -46,7 +46,21 @@
 | `TC-11` | 資安回歸 | `TokenService.CheckJWEToken` | 安全（KeyId 不符） | 簽發與驗證端 `Jwe:KeyId` 不同時回傳 `false` | `TokenServiceTests.cs` (`CheckJWEToken_WhenKeyIdMismatch_ReturnsFalse`) | ☑️ 已實作 |
 | `TC-12` | `NFR-05` | `TokenService.GenerateJweToken` / `CheckJWEToken` | 正常路徑（簽發驗證往返） | 一般 Secret 簽發的 JWE Token 可被 `CheckJWEToken` 正確驗證通過 | `TokenServiceTests.cs` (`GenerateJweToken_ShouldBeAcceptedByCheckJWEToken`) | ☑️ 已實作 |
 
-### 2.3 後續建議補充之單元測試案例（Backlog）
+### 2.3 `UC-05` Header-to-Cookie 安全橋接測試（`HeaderToCookieBridgeMiddlewareTests.cs`、`TokenServiceTests.cs`）
+
+| 案例編號 | 對應需求 / 規則 | 測試類別與方法 (SUT) | 情境類型 | 前置條件與輸入 (Arrange / Act) | 預期結果 (Assert) | 對應測試檔案 | 狀態 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-16` | `UC-05` / `BR-08` | `GlobalDefenseMiddleware.InvokeAsync` | 正常路徑（整頁 Bearer 導覽） | `GET /etreasury/index`（`Host: test3.gd.com`、`Accept: text/html,application/xhtml+xml`、`Authorization: Bearer <token>`） | 寫入 `HttpOnly` `sso_token` Cookie（`Expires` 對齊 JWE 實際 `exp`）、`Cache-Control: no-store`、注入 `X-User-Info`、移除 `Authorization`，下游 `Request.Headers.Cookie` 含 `sso_token=<token>` | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC16_InvokeAsync_BearerHtmlNavigationToTest3_BridgesHeaderToCookieAndForwards`) | ✅ 通過 |
+| `TC-17` | `UC-05` / `BR-08` | `GlobalDefenseMiddleware.InvokeAsync` | 正常路徑（Android WebView） | `GET /etreasury/index`（`Accept: text/html`、`X-Requested-With: com.company.mobileapp`、`Authorization: Bearer <token>`） | 允許 WebView Package Header 並正確觸發 Header-to-Cookie 橋接寫入 `sso_token` | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC17_InvokeAsync_AndroidWebViewPackageHeaderWithHtmlAccept_BridgesHeaderToCookie`) | ✅ 通過 |
+| `TC-18` | `UC-05` / `BR-08` | `GlobalDefenseMiddleware.InvokeAsync` | 邊界條件（跨帳號殘留清理） | 請求含舊 `sso_token=stale-old; sso_refresh_token=other-user-refresh; theme=dark` 且帶新 `Authorization: Bearer <new-token>` | 回應下發刪除舊 `sso_refresh_token` 與寫入新 `sso_token`；下游 `Cookie` 保留 `theme=dark`、覆寫 `sso_token` 並完全剝離 `sso_refresh_token` | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC18_InvokeAsync_BearerNavigationWithStaleCookies_DeletesRefreshAndRewritesAccessCookie`) | ✅ 通過 |
+| `TC-19` | `UC-05` / `BR-08` | `GlobalDefenseMiddleware.ShouldBridgeBearerToCookie` | 安全防護（防誤觸 API / AJAX） | `GET /api/Mgr/tokens`、`Accept: application/json`、`Sec-Fetch-Mode: fetch`、`X-Requested-With: XMLHttpRequest`、`POST /etreasury/index`（5 組 `[Theory]`） | 驗證通過但**絕不**寫入 `Set-Cookie`，且不注入下游 `sso_token` Cookie | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC19_InvokeAsync_ApiAjaxOrNonGetWithBearer_DoesNotBridgeToCookie`) | ✅ 通過 |
+| `TC-20` | `UC-05` | `GlobalDefenseMiddleware.InvokeAsync` | 組態開關（關閉橋接） | 設定 `Security:EnableHeaderToCookieBridge = false`，以 `GET /etreasury/index`（`Accept: text/html`）帶有效 Bearer | 不寫入 `Set-Cookie`、不注入下游 `sso_token` Cookie，僅移除 `Authorization` 並注入 `X-User-Info` | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC20_InvokeAsync_WhenBridgeDisabled_DoesNotSetCookieOrInjectDownstreamCookie`) | ✅ 通過 |
+| `TC-21` | `UC-05` / `BR-07` | `GlobalDefenseMiddleware.InvokeAsync` | 異常（無效或過期 Bearer） | `GET /etreasury/index`（`Accept: text/html`）攜帶遭撤銷（`SSO-001`）或已過期（`SSO-003`）Bearer Token | 回傳 HTTP `401 Unauthorized` 與對應錯誤碼，禁止寫入任何 Cookie 亦不轉發下游 | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC21_InvokeAsync_BearerHtmlNavigationWithInvalidOrExpiredToken_Returns401WithoutCookie`) | ✅ 通過 |
+| `TC-22` | `UC-05` / `BR-08` | `GlobalDefenseMiddleware.InvokeAsync` | 安全強化（`__Host-` 前綴） | HTTPS + `Security:UseHostPrefixCookie = true`（無 `SsoCookieDomain`）導覽 `test3.gd.com` | 橋接寫入 `__Host-sso_token`（`Secure`、`HttpOnly`、`Path=/`）並同步改寫下游 `Cookie` 標頭 | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC22_InvokeAsync_HttpsWithHostPrefixEnabled_BridgesToHostPrefixCookie`) | ✅ 通過 |
+| `TC-23` | `UC-05` | `TokenService.TryGetTokenExpiryUtc` | 正常與異常邊界（效期解析） | 傳入有效 JWE（含與不含 `Bearer ` 前綴）、空字串與無效字串 | 有效 JWE 皆回傳 `true` 且過期時間與簽發相符；空字串或無效字串回傳 `false` | `TokenServiceTests.cs` (`TryGetTokenExpiryUtc_WithValidJweAndBearerPrefix_ReturnsTrueAndMatchesTokenExpiry`) | ✅ 通過 |
+| `TC-24` | `UC-05` / `BR-07` | `TokenService` + `GlobalDefenseMiddleware` | 整合測試（端到端撤銷連動） | 簽發雙憑證 → Bearer 導覽 `test3.gd.com` 取得橋接 `sso_token` → `RevokeTokensByIdnoAsync` 撤銷 → 重試 Bearer 與橋接 Cookie | 撤銷後 Bearer 重試回 `401`（`SSO-001`），橋接之 `sso_token` Cookie 重試重導向 `/Home/SsoLogin` | `HeaderToCookieBridgeMiddlewareTests.cs` (`TC24_EndToEndBridgeWithRealTokenService_RevokedByIdnoImmediatelyRejectsBearerAndBridgedCookie`) | ✅ 通過 |
+
+### 2.4 後續建議補充之單元測試案例（Backlog）
 
 | 案例編號 | 對應需求 / 規則 | 測試目標 | 情境說明 | 狀態 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -64,6 +78,7 @@
 | `E2E-02` | `AC-04` | 在 `ssoproxy` 節點 1 簽發使用者 Token -> 於 `ssoproxymgr` 點擊該 `idno`「強制過期」 -> 持原 Token 存取 `http://test1.gd.com:9999/`（經 F5 分派至雙節點） | 兩台 `ssoproxy` 節點皆立刻回傳 `[SSO_AUTH_FAIL]` 並導向 `/Home/SsoLogin` | ⬜ |
 | `E2E-03` | `AC-05` / `AC-06` | 同一 `idno` 登入兩個裝置 -> 開啟「檢視」Modal 確認只顯示遮罩 Token -> 僅撤銷其中 1 筆 | 被撤銷裝置即時失效，另一裝置仍可正常瀏覽，且 Network 回應中無完整明文 JWE | ⬜ |
 | `E2E-04` | `AC-07` | 以 `admin` 登入 `ssoproxymgr` -> 點擊 `admin` 列的「強制過期」 | 確認 Modal 顯示紅色警告提示「將同時使您目前的管理連線憑證失效」 | ⬜ |
+| `E2E-05` | `UC-05` / `BR-07` / `BR-08` | 呼叫 `POST /api/auth/token` 取得有效 Token -> 以 `Authorization: Bearer <token>` 導向 `http://test3.gd.com/` -> 確認頁面載入後呼叫 `/api/auth/me` -> 於 `ssoproxymgr` `/Token` 強制撤銷後重新整理 `test3.gd.com` | 導向時 `ssoproxy` 下發 `Set-Cookie: sso_token` 並載入 `/etreasury/index`，`/api/auth/me` 回傳 `00-000`；後台撤銷後重新整理立即導回 `/Home/SsoLogin` | ⬜ |
 
 ---
 
@@ -82,5 +97,8 @@ dotnet build ssoproxymgr/ssoproxymgr.csproj
 dotnet format ssoproxy/ssoproxy.csproj --verify-no-changes
 ```
 
-* **測試實作檔案**：[ssoproxy.Tests/TokenServiceTests.cs](../../ssoproxy.Tests/TokenServiceTests.cs)
-* **最近執行結果**：（待執行更新；拆分文件時已核對 `TokenServiceTests.cs` 內 12 個 `[Fact]` 測試方法皆存在）
+* **測試實作檔案**：
+  * [ssoproxy.Tests/TokenServiceTests.cs](../../ssoproxy.Tests/TokenServiceTests.cs)
+  * [ssoproxy.Tests/HeaderToCookieBridgeMiddlewareTests.cs](../../ssoproxy.Tests/HeaderToCookieBridgeMiddlewareTests.cs)
+* **最近執行結果**：
+  * `2026-12-29`：執行 `dotnet test e:\workstation\ssoproxy\ssoproxy.Tests\ssoproxy.Tests.csproj`，全專案共 **163** 筆單元測試全數通過（通過 `163`、失敗 `0`、略過 `0`，包含 `TC-16` ~ `TC-24`）。

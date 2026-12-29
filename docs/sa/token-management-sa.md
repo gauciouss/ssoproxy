@@ -1,7 +1,7 @@
 # Token 管理系統分析文件 (System Analysis, SA)
 
 > **Feature Slug：** `token-management`  
-> **版本 / 日期：** `v1.1` / `2026-12-12`（拆分自 `2026-11-29-token-management-design.md`）  
+> **版本 / 日期：** `v1.2` / `2026-12-29`（拆分自 `2026-11-29-token-management-design.md`；新增 `UC-05`）  
 > **狀態：** `已實作 (Implemented)`  
 > **對應需求：** [../requirements/token-management.md](../requirements/token-management.md)  
 > **關聯文件：**
@@ -19,12 +19,14 @@ flowchart LR
     Admin["系統管理員瀏覽器"] -->|"Cookie 認證 (/Token, /api/tokens)"| Mgr["ssoproxymgr (MVC + BFF)"]
     Mgr -->|"Bearer SsoproxyAccessToken (/api/Mgr/tokens*)"| Proxy["ssoproxy (Active-Active 節點)"]
     Proxy -->|"讀寫 Token 與反向索引"| Redis["Redis Sentinel 集區"]
-    Webview["App WebView / 外部請求"] -->|"Bearer JWE / sso_token"| Proxy
+    Webview["App WebView / 外部請求"] -->|"1. API 取 Token (/api/auth/token)<br/>2. 帶 Bearer Header 導向 test3.gd.com"| Proxy
+    Proxy -->|"驗證通過轉發 (移除 Authorization、注入 X-User-Info)"| Target3["test3.gd.com (target-web3 / eTreasury)"]
 ```
 
 * **`ssoproxymgr` 職責**：管理員登入驗證（`[Authorize]`）、Token 管理畫面呈現、自我撤銷風險提醒、BFF 請求轉發與錯誤碼對應。
 * **`ssoproxy` 職責**：簽發／移除 Token 時同步維護反向索引、清理過期索引、提供受 `GlobalDefenseMiddleware` 保護的 `/api/Mgr/tokens*` 管理 API。
 * **Redis Sentinel 職責**：跨節點共享 Token 狀態與反向索引，確保任一節點執行撤銷後全叢集即時生效。
+* **`test3.gd.com (target-web3 / eTreasury)` 職責**：受 `ssoproxy` 保護之 Nuxt 3 SSR 目標站，經由 YARP 依 Host 路由接收驗證通過之請求，透過 `X-User-Info` 或同源 `sso_token` Cookie 搭配 `/api/auth/me` 維持使用者登入態。
 
 ---
 
@@ -80,6 +82,30 @@ flowchart LR
   1. 呼叫 `AddTokenAsync` 寫入 Token 時，自動由 JWE 解密取得 `sub`（`idno`）、`iat`、`exp`，同步寫入 Token Metadata、`idno` Token 集合與全域線上 `idno` 排序集合（取最晚到期時間為 Score）。
   2. 呼叫 `RemoveTokenAsync` 登出或移除 Token 時，同步刪除 Token、Metadata，並更新或清理該 `idno` 的反向索引。
 
+### `UC-05`：透過 API 取得有效 Token 並透過 HTTP Header 導向 `test3.gd.com`
+* **參與者 (Actor)：** Native App（內嵌 WebView）、外部整合系統或 API 用戶端
+* **觸發事件 (Trigger)：** 呼叫端需以非網頁表單（免圖形驗證碼）方式完成身分驗證，並直接將使用者導向受保護目標站 `test3.gd.com`（例如 `http(s)://test3.gd.com/etreasury/index`）
+* **前置條件 (Preconditions)：**
+  1. 呼叫端具備有效之登入帳密（如 `LoginService` 認證帳號）。
+  2. `ssoproxy` 之 YARP 動態路由已啟用 `test3.gd.com` 指向 `target-web3`（`etreasury`）且該路由受 Token 驗證保護（`require_token = true`）。
+* **主要成功流程 (Main Flow)：**
+  1. 呼叫端發起 `POST /api/auth/token`（JSON Body 帶入 `username` 與 `password`）向 `ssoproxy` 請求簽發 Token。
+  2. `ssoproxy`（`AuthController` → `LoginService` → `TokenService`）驗證帳密成功後，簽發有效之 JWE Access Token（及 Refresh Token），並依 `UC-04` 同步寫入 Redis 與 `idno` 反向索引，回傳包含 `token`（與 `refreshToken`）之標準 `ResponseEntity`（`00-000`）。
+  3. 呼叫端取得有效 Access Token 後，將其寫入 HTTP 請求標頭 `Authorization: Bearer <AccessToken>`，並透過 WebView 載入或受控轉導機制導向 `test3.gd.com`（例如 `/etreasury/index`）。
+  4. 請求進入 `ssoproxy` 的 `GlobalDefenseMiddleware`，優先自 `Authorization: Bearer` 標頭擷取 Token，呼叫 `TokenService.ValidateTokenAsync` 檢核 JWE 完整性、有效期限及 Redis 活躍狀態（確認未被 `UC-02` / `UC-03` 撤銷）。
+  5. 驗證通過後，`GlobalDefenseMiddleware` 移除原始 `Authorization` 標頭（避免憑證洩漏至下游）、注入對應使用者之 `X-User-Info` 標頭、剝離任何 Refresh Cookie，並交由 YARP 依 Host 路由轉發至 `test3.gd.com`。
+  6. `test3.gd.com` 接收已驗證請求並回應受保護頁面內容。
+* **替代與例外流程 (Alternative / Exception Flows)：**
+  * **E1（API 取 Token 帳密無效或缺失）：** `POST /api/auth/token` 回傳 `SSO-005`（帳號或密碼錯誤）或 `SSO-007`（帳密為空），呼叫端中止導向流程。
+  * **E2（Token 已於管理後台遭強制撤銷，對應 `UC-02` / `UC-03`）：** Redis 查無活躍紀錄，`GlobalDefenseMiddleware` 驗證失敗並記錄 `[SSO_AUTH_FAIL]`；因請求攜帶 `Authorization` 標頭（屬 API / Bearer 分支），回傳 HTTP `401 Unauthorized`（`SSO-001`），拒絕轉發至 `test3.gd.com`。
+  * **E3（Token 已過期）：** `TokenService` 檢核 JWE 已到期（`SSO-003`），`GlobalDefenseMiddleware` 回傳 HTTP `401 Unauthorized`（`SSO-003`），呼叫端應呼叫刷新 API 或重新取得 Token 後再導向。
+  * **E4（Header 格式不合法或 Token 遭竄改）：** 缺少合法 `Bearer ` 格式或 JWE 驗簽／解密失敗時，回傳 HTTP `401 Unauthorized`（`SSO-001`）。
+  * **E5（HTTP Redirect 遺失自訂 Header 或導向後頁內子請求缺少 Cookie）：** 標準瀏覽器執行 HTTP `302 Redirect` 時不會自動跨跳轉保留自訂 `Authorization` 標頭，且 `test3.gd.com`（Nuxt 3 `auth.global.ts`）於後續 CSR／SSR 請求（如 `/api/session/check`、`/api/auth/me`）依賴 `sso_token` Cookie；若未於進入頁面時完成 Cookie 銜接或未由 WebView 持續帶入憑證，後續請求將觸發 `[SSO_MISSING_TOKEN]` 並被導向 `/Home/SsoLogin?returnUrl=...`（須於後續 SD 設計中明確定義 Header-to-Cookie 橋接或 WebView 銜接規格）。
+* **後置條件 (Postconditions)：**
+  * 呼叫端憑藉 API 簽發之有效 Token 成功通過 `ssoproxy` 邊緣防禦並進入 `test3.gd.com`。
+  * 該筆 Token 已納入 Redis 反向索引，可即時於 `ssoproxymgr` `/Token` 頁面查詢（`UC-01`）及強制撤銷（`UC-02` / `UC-03`）。
+  * 下游 `test3.gd.com` 不會收到原始 `Authorization` 標頭，僅依賴安全邊界注入之 `X-User-Info` 或受控憑證機制。
+
 ---
 
 ## 3. 業務流程與狀態轉換 (Business Flow & State Machine)
@@ -107,6 +133,8 @@ stateDiagram-v2
 | `BR-04` | `REQ-04` | 撤銷單筆 Token 時，`tokenId` 或 `token` 至少須提供其一（優先使用 `tokenId`）。 | 兩者皆空時回傳 `GDExCode.InvalidInput`（HTTP `400`）。 |
 | `BR-05` | `REQ-04` | 同一 `idno` 擁有多筆 Token 時，更新全域索引 Score 須取最晚到期時間，不可因短效 Token 覆蓋長效 Token 的到期時間；移除單筆後若仍有存活 Token 須保留索引。 | 計算剩餘存活 Token 的最大到期時間重新更新 Score；僅當無任何存活 Token 時移除 `idno`。 |
 | `BR-06` | `REQ-05` | 若管理員選取強制過期的 `idno` 等於目前登入帳號，UI 必須跳出額外紅色警告。 | 仍允許確認執行（例如緊急自踢），但必須先經明確警示與二次確認。 |
+| `BR-07` | `UC-05` | 透過 API（`POST /api/auth/token`）簽發並以 HTTP Header 導向 `test3.gd.com` 之 Token，須與一般登入 Token 共用同一套 Redis 活躍狀態與反向索引機制；管理員於 `UC-02` / `UC-03` 撤銷後須於所有 `ssoproxy` 節點立即失效。 | 違反／失效時拒絕存取並回傳 `401 Unauthorized`（`SSO-001`）。 |
+| `BR-08` | `UC-05` | 呼叫端導向 `test3.gd.com` 時僅允許透過 HTTP `Authorization: Bearer <token>` 標頭（或經安全橋接後之 `HttpOnly` Cookie）傳遞憑證，嚴禁將 Token 明文置於 URL Query String；`ssoproxy` 驗證通過轉發下游前必須移除 `Authorization` 標頭並注入 `X-User-Info`。 | 若偵測憑證缺失或無效，依請求類型回傳 `401` 或導向 `/Home/SsoLogin`。 |
 
 ---
 
@@ -118,6 +146,8 @@ stateDiagram-v2
 | 呼叫 BFF `/api/tokens*` | 已登入後台管理員（Cookie Auth） | `TokenApiController` `[Authorize]` + Anti-CSRF / SameSite 保護 | 僅傳遞 `idno` 與 `tokenId`（SHA-256 hex），不回傳明文 JWE。 |
 | 呼叫 `ssoproxy` `/api/Mgr/tokens*` | 持有有效 `SsoproxyAccessToken` Bearer Token | `GlobalDefenseMiddleware` 驗證 Redis 有效 Token | `MgrController` 使用 `gd.Util.Profiler` 與 NLog 紀錄操作軌跡；`revoke-idno` / `revoke-token` 改走 `POST` JSON Body，避免敏感參數落入 URL / Access Log 或觸發 `SecurityFilterMiddleware`。 |
 | Redis Token 儲存 | 僅 `ssoproxy` 內部存取 | 僅 `ssoproxy` 連線 Redis Sentinel | Redis Key 與索引成員均採 `SHA-256(token)` 產生的 `tokenId`，不將明文 JWE 當作 Redis Key 或 Set Member。 |
+| 呼叫 `POST /api/auth/token` 取得有效 Token | 帳密認證（API 呼叫端） | `AuthController` → `LoginService` 驗證帳密並簽發 JWE | 回應加上 `Cache-Control: no-store`；Log 遮罩密碼（`[REDACTED]`）且嚴禁紀錄明文 Token。 |
+| 帶 `Authorization: Bearer` 導向存取 `test3.gd.com` | 持有有效 JWE Access Token 之 WebView / 用戶端 | `GlobalDefenseMiddleware` 驗證 JWE 與 Redis 活躍狀態 | 轉發至 `test3.gd.com` 前強制移除 `Authorization` 標頭並注入 `X-User-Info`；嚴禁以 URL Query 傳遞 Token，避免外洩於瀏覽器歷史紀錄、Access Log 或 `Referer`。 |
 
 ---
 

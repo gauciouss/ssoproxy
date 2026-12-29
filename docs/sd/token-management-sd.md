@@ -1,7 +1,7 @@
 # Token 管理系統設計文件 (System Design, SD)
 
 > **Feature Slug：** `token-management`  
-> **版本 / 日期：** `v1.1` / `2026-12-12`（拆分自 `2026-11-29-token-management-design.md` 並對齊現行實作）  
+> **版本 / 日期：** `v1.2` / `2026-12-29`（拆分自 `2026-11-29-token-management-design.md`；補充 `UC-05` Header-to-Cookie 安全橋接設計）  
 > **狀態：** `已實作 (Implemented)`  
 > **對應文件：**
 > - 需求：[../requirements/token-management.md](../requirements/token-management.md)
@@ -21,6 +21,15 @@
 
 > **安全強化補充（實作版對齊）：** 為避免原始 JWE Token 出現於 Redis Key、Set 成員、API 回應或前端畫面，系統將每筆 Token 以 `SHA-256` 雜湊計算為 64 字元小寫 Hex 的 `tokenId`（`TokenService.ComputeTokenId(token)`），所有儲存鍵值與撤銷索引均改以 `tokenId` 運作，前端明細僅呈現遮罩摘要 `MaskedToken` 與 `TokenId`。
 
+### 1.1 `UC-05` Header-to-Cookie 安全橋接方案選擇
+
+針對「透過 `POST /api/auth/token` 取得有效 Token，放入 `Authorization: Bearer` 標頭導向 `test3.gd.com`」情境，因 `test3.gd.com`（Nuxt 3 `auth.global.ts`）與同源 CSR／SSR 子請求（`/api/session/check`、`/api/auth/me`）依賴 `sso_token` Cookie，評估下列橋接方案：
+
+| 方案 | 做法摘要 | 優缺點與取捨 | 結論 |
+| :--- | :--- | :--- | :--- |
+| **Middleware 行內 Header-to-Cookie 安全橋接** | 於 `GlobalDefenseMiddleware` 驗證 `Authorization: Bearer <token>` 通過後，針對瀏覽器／WebView 整頁導覽請求（`GET`、非 `/api/*`、`Accept` 含 `text/html`、非 `cors`/`fetch`、非 `XMLHttpRequest`）自動寫入 `HttpOnly` `sso_token` Cookie（效期對齊 JWE 實際 `exp`）與 `Cache-Control: no-store`，並同步改寫當次轉發請求 `Cookie` 標頭及清理殘留 Refresh Cookie。 | 免新增端點、免多一次跳轉，同時支援 `test3.gd.com/`（Nginx `302 /etreasury/index`）與直接導向 `/etreasury/index` 的 Nuxt 3 SSR 首屏渲染；沿用同一把 JWE Access Token 與 Redis 反向索引，管理後台撤銷即時失效。 | **選用** |
+| 專用橋接轉導端點或 URL Query Token | 新增 `/Home/Bridge` 端點交換 Cookie，或直接將 Token 置於 URL Query String 帶往目標站。 | URL Query Token 會外洩至 Access Log、瀏覽器歷史與 `Referer`（違反 `BR-08`）；專用轉導端點則增加跳轉次數與呼叫端整合耦合度。 | 捨棄 |
+
 ---
 
 ## 2. 模組架構與受影響檔案 (Component & File Layout)
@@ -32,9 +41,12 @@
 | `ssoproxy` | `ssoproxy/Repository/Redis/IRedisDatabase.cs` | 修改 | 擴充 TTL、Set、Sorted Set 操作介面 |
 | `ssoproxy` | `ssoproxy/Repository/Redis/RedisDatabase.cs` | 修改 | 實作 StackExchange.Redis TTL / Set / Sorted Set 方法 |
 | `ssoproxy` | `ssoproxy/Models/TokenManagementModels.cs` | 新增 | 定義查詢分頁、帳號摘要、Token 明細與撤銷請求/回應 DTO |
-| `ssoproxy` | `ssoproxy/Services/Auth/ITokenService.cs` | 修改 | 擴充 `GetOnlineIdnosAsync`、`RevokeTokensByIdnoAsync`、`RevokeSingleTokenAsync` |
-| `ssoproxy` | `ssoproxy/Services/Auth/TokenService.cs` | 修改 | 實作 `tokenId` 雜湊儲存、索引同步維護、過期惰性清理與撤銷邏輯 |
+| `ssoproxy` | `ssoproxy/Services/Auth/ITokenService.cs` | 修改 | 擴充 `GetOnlineIdnosAsync`、`RevokeTokensByIdnoAsync`、`RevokeSingleTokenAsync`；新增預設介面方法 `TryGetTokenExpiryUtc`（維持 `NFR-05` 向後相容） |
+| `ssoproxy` | `ssoproxy/Services/Auth/TokenService.cs` | 修改 | 實作 `tokenId` 雜湊儲存、索引同步維護、過期惰性清理、撤銷邏輯與 `TryGetTokenExpiryUtc` |
+| `ssoproxy` | `ssoproxy/Middleware/GlobalDefenseMiddleware.cs` | 修改 | 新增 `ShouldBridgeBearerToCookie`、`ExtractBearerToken` 與驗證通過後之 Header-to-Cookie 安全橋接流程 |
+| `ssoproxy` | `ssoproxy/appsettings.json` | 修改 | `Security` 節點新增 `EnableHeaderToCookieBridge: true` |
 | `ssoproxy` | `ssoproxy/Controllers/MgrController.cs` | 修改 | 新增 `/api/Mgr/tokens`、`/api/Mgr/tokens/revoke-idno`、`/api/Mgr/tokens/revoke-token` |
+| `ssoproxy.Tests` | `ssoproxy.Tests/HeaderToCookieBridgeMiddlewareTests.cs` | 新增 | 覆蓋 `UC-05` / `BR-07` / `BR-08` Header-to-Cookie 安全橋接與防誤觸測試 |
 | `ssoproxymgr` | `ssoproxymgr/Models/TokenManagementModels.cs` | 新增 | BFF 與 View 使用之 Token 管理模型 |
 | `ssoproxymgr` | `ssoproxymgr/Services/TokenManagerService.cs` | 新增 | 透過 `IHttpClientFactory` 攜帶 `SsoproxyAccessToken` 呼叫 `ssoproxy` 管理 API |
 | `ssoproxymgr` | `ssoproxymgr/Controllers/TokenApiController.cs` | 新增 | 提供受 `[Authorize]` 保護的 `/api/tokens*` BFF 端點與 HTTP 狀態映射 |
@@ -87,6 +99,22 @@ Task<string[]> SortedSetRangeByScoreDescendingAsync(string key, double minScore 
   3. 套用 `OrdinalIgnoreCase` 子字串篩選、惰性檢核與清理過期 Token，計算 `ActiveTokenCount`、`LatestIssuedAtUtc`、`LatestExpiresAtUtc`、`MaxRemainingSeconds` 與 `Tokens`（`ActiveTokenDetail`），回傳 `OnlineTokenPageResult`。
 * **`RevokeTokensByIdnoAsync(idno)`**：讀取 `DATA-03` 所有 `tokenId`，逐筆刪除 `DATA-01` 與 `DATA-02`，最後刪除 `DATA-03` 並自 `DATA-04` 移除 `{idno}`，回傳 `RevokeIdnoTokensResult`。
 * **`RevokeSingleTokenAsync(tokenOrTokenId)`**：支援傳入 64 碼 Hex `tokenId` 或完整 JWE Token（自動轉 `tokenId`）；透過 `DATA-02` 或 JWE 解析反查 `idno`，刪除 `DATA-01` 與 `DATA-02` 並更新／清理 `DATA-03` 與 `DATA-04`，回傳 `RevokeSingleTokenResult`。
+
+### 3.5 `UC-05` Header-to-Cookie 安全橋接規則
+
+* **觸發條件（`GlobalDefenseMiddleware.ShouldBridgeBearerToCookie`）**：僅於 `Security:EnableHeaderToCookieBridge` 為 `true`（預設 `true`）且同時符合以下六項條件時執行橋接：
+  1. 請求明確攜帶 `Authorization: Bearer <token>` 標頭（`hasAuthorizationHeader == true`）。
+  2. HTTP Method 為 `GET`。
+  3. 請求路徑不以 `/api` 開頭（不分大小寫）。
+  4. `X-Requested-With` 標頭不為 `XMLHttpRequest`（允許 Android WebView 帶入 App Package Name 如 `com.company.mobileapp`）。
+  5. `Sec-Fetch-Mode` 標頭不為 `cors` 或 `fetch`。
+  6. `Accept` 標頭包含 `text/html`（瀏覽器或 WebView 整頁導覽）。
+* **橋接執行動作**：
+  1. 呼叫 `ITokenService.TryGetTokenExpiryUtc` 取得 JWE 實際 `exp`（若無法解析則退回 `Jwe:TokenExpiryMinutes` 預設值）。
+  2. 若請求同時帶有殘留之 `sso_refresh_token` / `__Host-sso_refresh_token` Cookie，先下發刪除 Refresh Cookie 指令，避免後續 3B 無感續期發生跨帳號 Session 污染。
+  3. 呼叫 `SsoCookieHelper.AppendAuthCookieWithExpiry` 寫入 `HttpOnly` `sso_token`（或 `__Host-sso_token`）Cookie，並套用 `Cache-Control: no-store`。
+  4. 呼叫 `SsoCookieHelper.RewriteSsoTokenAndStripRefreshCookiesInRequestHeader` 將當次轉發請求的 `Cookie` 標頭更新為該 `sso_token` 並剝離所有 Refresh Cookie，確保 Nuxt 3 SSR 首屏即可讀取。
+  5. 維持移除 `Authorization` 標頭並注入 `X-User-Info`。
 
 ---
 
@@ -207,6 +235,41 @@ sequenceDiagram
     BFF-->>Admin: 200 OK (更新列表)
 ```
 
+### `SEQ-02`：`UC-05` API 取 Token 與 Header-to-Cookie 導向 `test3.gd.com` 流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Client as "App WebView / API 用戶端"
+    participant Auth as "ssoproxy (AuthController)"
+    participant GD as "ssoproxy (GlobalDefenseMiddleware)"
+    participant Redis as "Redis Sentinel"
+    participant YARP as "YARP Reverse Proxy"
+    participant Web3 as "test3.gd.com (target-web3 / SSR)"
+
+    Client->>Auth: POST /api/auth/token (username, password)
+    Auth->>Redis: 寫入 Token 與 idno 反向索引 (UC-04)
+    Auth-->>Client: 200 OK (ResponseEntity 00-000, token)
+
+    Client->>GD: GET http://test3.gd.com/ (或 /etreasury/index)<br/>Authorization: Bearer <token>, Accept: text/html
+    GD->>Redis: ValidateTokenAsync (驗證 JWE 與活躍狀態)
+    Redis-->>GD: userJson
+
+    GD->>GD: 移除 Authorization、注入 X-User-Info<br/>偵測 ShouldBridgeBearerToCookie == true<br/>寫入 Set-Cookie: sso_token + Cache-Control: no-store<br/>改寫當次 Request Cookie 標頭
+    GD->>YARP: 放行轉發
+    YARP->>Web3: GET / (含 X-User-Info 與 sso_token Cookie)
+    Web3-->>Client: 302 /etreasury/index 或 200 SSR HTML (含 Set-Cookie: sso_token)
+
+    Note over Client,Web3: 後續頁內子請求（如 /etreasury/api/session/check、/api/auth/me）自動攜帶 sso_token Cookie
+    Client->>GD: GET /api/auth/me (Cookie: sso_token)
+    GD-->>Client: 200 OK (維持登入態)
+
+    Note over GD,Redis: 若管理員於 ssoproxymgr 執行 UC-02 / UC-03 撤銷該 Token
+    Client->>GD: 再次存取 test3.gd.com (Bearer 或 Cookie)
+    GD->>Redis: 查無活躍 Token
+    GD-->>Client: Bearer 回傳 401 (SSO-001) / 整頁導覽 302 /Home/SsoLogin
+```
+
 ---
 
 ## 6. 例外處理、錯誤碼與日誌規範 (Errors & Observability)
@@ -223,6 +286,7 @@ sequenceDiagram
 
 * **可觀測性規範**：
   * `MgrController`、`TokenService`、`TokenApiController` 與 `TokenManagerService` 均使用 `gd.Util.Profiler`（`StartLog` / `StopLog`）記錄耗時與執行摘要。
+  * `GlobalDefenseMiddleware` 執行 Header-to-Cookie 橋接時記錄 `[SSO_HEADER_TO_COOKIE_BRIDGE]`（含 `TraceId`、`Host`、`Path`、`CookieName`）。
   * Log 參數只記錄 `idno` 或雜湊後的 `tokenId`，**嚴禁記錄明文 JWE Token 或 `Jwe:Secret`**。
 
 ---
@@ -230,5 +294,6 @@ sequenceDiagram
 ## 7. 設定變更與部署注意事項 (Configuration & Rollout)
 
 * **無須修改 `docker-compose.yml` 網路與 Redis 連線設定**：`ssoproxymgr` 沿用既有 `SsoproxyApiBaseUrl` 呼叫 `ssoproxy`。
+* **Header-to-Cookie 橋接開關**：`ssoproxy/appsettings.json` 新增 `Security:EnableHeaderToCookieBridge`（預設 `true`）；維運期間若需緊急停用橋接行為，可透過環境變數 `Security__EnableHeaderToCookieBridge=false` 即時回滾回純 Bearer 轉發行為。
 * **無縫升級特性**：既有未建索引之舊 Token 不影響驗證流程，並於 30 分鐘 TTL 後自然淘汰；新簽發 Token 立即納入反向索引。
 * **回滾策略**：若需回滾版本，舊版 `ssoproxy` 忽略 `ssoproxy:tokens:*` 索引鍵不影響既定功能，索引鍵亦可安全刪除或待 TTL 自然過期。

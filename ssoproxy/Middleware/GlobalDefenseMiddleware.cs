@@ -216,18 +216,64 @@ public class GlobalDefenseMiddleware
                 context.Request.Headers.Remove("Authorization");
                 context.Request.Headers["X-User-Info"] = userJson;
 
-                if (hasSharedCookieDomain && hasDuplicateCookie && !Util.IsEmpty(validatedToken))
+                if (IsHeaderToCookieBridgeEnabled() &&
+                    ShouldBridgeBearerToCookie(context.Request, hasAuthorizationHeader))
                 {
-                    // 偵測到同名 sso_token（歷史 Host-Only Cookie 殘留）：
-                    // 1. 正規化轉發給下游（如 Nuxt SSR）的 Cookie Header，僅保留有效 Token
-                    // 2. 下發刪除 Host-Only Cookie 指令，讓瀏覽器自動清除殘留（保留跨子網域 Cookie）
-                    SsoCookieHelper.NormalizeDuplicateSsoTokenHeader(context.Request, validatedToken!);
-                    SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
-                    _logger.Info("[SSO_COOKIE_HEAL] TraceId: {0}, purged stale host-only sso_token and normalized Cookie header for host {1}", traceId, context.Request.Host.Host);
-                }
+                    var rawBearerToken = ExtractBearerToken(rawAuthorizationHeader);
+                    if (!Util.IsEmpty(rawBearerToken))
+                    {
+                        var expiresAtUtc = _tokenService.TryGetTokenExpiryUtc(rawBearerToken, out var tokenExpiresAtUtc)
+                            ? tokenExpiresAtUtc
+                            : DateTimeOffset.UtcNow.AddMinutes(_configuration.GetValue<int?>("Jwe:TokenExpiryMinutes") ?? 30);
 
-                // BR-09：所有轉發下游之請求一律剝離 Refresh Token Cookie
-                SsoCookieHelper.StripRefreshCookiesFromRequestHeader(context.Request);
+                        // 防止 WebView 殘留其他使用者的 Refresh Cookie 導致後續 3B 續期跨帳號污染
+                        if (SsoCookieHelper.TryGetSsoRefreshTokenCookie(context.Request, out _))
+                        {
+                            SsoCookieHelper.DeleteRefreshCookie(context.Response, context.Request, _configuration, _environment);
+                        }
+
+                        SsoCookieHelper.AppendAuthCookieWithExpiry(
+                            context.Response,
+                            context.Request,
+                            _configuration,
+                            _environment,
+                            rawBearerToken,
+                            expiresAtUtc);
+                        SsoCookieHelper.ApplyNoStoreHeaders(context.Response);
+
+                        var activeAccessCookieName = SsoCookieHelper.GetCookieName(_configuration, context.Request, _environment);
+                        SsoCookieHelper.RewriteSsoTokenAndStripRefreshCookiesInRequestHeader(
+                            context.Request,
+                            rawBearerToken,
+                            activeAccessCookieName);
+
+                        _logger.Info(
+                            "[SSO_HEADER_TO_COOKIE_BRIDGE] TraceId: {0}, host: {1}, path: {2}, cookieName: {3}",
+                            traceId,
+                            context.Request.Host.Host,
+                            requestPath,
+                            activeAccessCookieName);
+                    }
+                    else
+                    {
+                        SsoCookieHelper.StripRefreshCookiesFromRequestHeader(context.Request);
+                    }
+                }
+                else
+                {
+                    if (hasSharedCookieDomain && hasDuplicateCookie && !Util.IsEmpty(validatedToken))
+                    {
+                        // 偵測到同名 sso_token（歷史 Host-Only Cookie 殘留）：
+                        // 1. 正規化轉發給下游（如 Nuxt SSR）的 Cookie Header，僅保留有效 Token
+                        // 2. 下發刪除 Host-Only Cookie 指令，讓瀏覽器自動清除殘留（保留跨子網域 Cookie）
+                        SsoCookieHelper.NormalizeDuplicateSsoTokenHeader(context.Request, validatedToken!);
+                        SsoCookieHelper.DeleteHostOnlyAuthCookie(context.Response, context.Request, _configuration, _environment);
+                        _logger.Info("[SSO_COOKIE_HEAL] TraceId: {0}, purged stale host-only sso_token and normalized Cookie header for host {1}", traceId, context.Request.Host.Host);
+                    }
+
+                    // BR-09：所有轉發下游之請求一律剝離 Refresh Token Cookie
+                    SsoCookieHelper.StripRefreshCookiesFromRequestHeader(context.Request);
+                }
 
                 _logger.Info(profiler.StopLog("[SSO_AUTH_SUCCESS] TraceId: {0}, path: {1}"), traceId, requestPath);
                 await _next(context);
@@ -347,6 +393,62 @@ public class GlobalDefenseMiddleware
         }
 
         return false;
+    }
+
+    private bool IsHeaderToCookieBridgeEnabled()
+    {
+        return _configuration.GetValue<bool?>("Security:EnableHeaderToCookieBridge") ?? true;
+    }
+
+    /// <summary>
+    /// 判斷是否應執行 UC-05 Header-to-Cookie 安全橋接（僅限明確攜帶 Bearer Header 之瀏覽器／WebView 整頁 GET 導覽）。
+    /// </summary>
+    internal static bool ShouldBridgeBearerToCookie(HttpRequest request, bool hasAuthorizationHeader)
+    {
+        if (!hasAuthorizationHeader)
+        {
+            return false;
+        }
+
+        if (!HttpMethods.IsGet(request.Method))
+        {
+            return false;
+        }
+
+        if (request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var xRequestedWith = request.Headers["X-Requested-With"].FirstOrDefault()?.Trim();
+        if (string.Equals(xRequestedWith, "XMLHttpRequest", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var secFetchMode = request.Headers["Sec-Fetch-Mode"].FirstOrDefault()?.Trim();
+        if (string.Equals(secFetchMode, "cors", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(secFetchMode, "fetch", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var acceptHeader = request.Headers.Accept.ToString();
+        return !Util.IsEmpty(acceptHeader) &&
+               acceptHeader.Contains("text/html", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 由 Authorization 標頭萃取純 Token 字串（移除不分大小寫之 Bearer 前綴）。
+    /// </summary>
+    internal static string ExtractBearerToken(string? authHeader)
+    {
+        if (Util.IsEmpty(authHeader))
+        {
+            return string.Empty;
+        }
+
+        return authHeader!.Trim().Replace("Bearer ", "", StringComparison.OrdinalIgnoreCase).Trim();
     }
 
     private async Task<bool> TryInlineBrowserRefreshAsync(
