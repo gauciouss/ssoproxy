@@ -1,0 +1,645 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "SSO Proxy 邊緣防禦與單一登入系統架構",
+    "locale": "zh-TW",
+    "output": ".archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/gauciouss/ssoproxy.git",
+      "provider": "github",
+      "revision": "87cba0e87b94b2e212d9c5f0f19f4589ea9acd60"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "external",
+      "icon": "globe",
+      "label": "終端用戶 / WebView",
+      "sublabel": "瀏覽器與 App 存取 test*.gd.com",
+      "tag": "client",
+      "detail": "透過 test1.gd.com、test2.gd.com、test3.gd.com 連線至單一入口 Port 80。",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 19,
+          "end_line": 21
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 14,
+          "end_line": 15
+        }
+      ]
+    },
+    {
+      "id": "nginx_lb",
+      "type": "security",
+      "icon": "gateway",
+      "label": "Nginx 邊緣負載平衡",
+      "sublabel": "Port 80 入口 · 輪詢 / 限流 / 403",
+      "tag": "edge-lb",
+      "detail": "sso-poc-nginx 位於 172.31.254.10，負責 sso_proxy_pool 與 captcha_service_pool 輪詢，封鎖 /captcha/internal/ 與 /captcha/health（403），並對驗證碼產生施加 10r/m IP 限流（429）。",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 9,
+          "end_line": 26
+        },
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 4,
+          "end_line": 70
+        }
+      ]
+    },
+    {
+      "id": "captcha_svc",
+      "type": "backend",
+      "icon": "key",
+      "label": "圖形驗證碼服務",
+      "sublabel": "captchaservice · 產生與一次性核銷",
+      "tag": "captcha",
+      "detail": "獨立 .NET 服務（172.31.254.13:8080），提供公開挑戰產生與受 ApiKeyAuthFilter 保護的內部一次性核銷端點。",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 152,
+          "end_line": 186
+        },
+        {
+          "path": "captchaservice/Program.cs",
+          "line": 96,
+          "end_line": 119
+        },
+        {
+          "path": "captchaservice/Services/ChallengeService.cs",
+          "line": 40,
+          "end_line": 96
+        }
+      ]
+    },
+    {
+      "id": "redis_sentinel",
+      "type": "database",
+      "icon": "sync",
+      "label": "Redis Sentinel 叢集",
+      "sublabel": "3 節點 :26379 · quorum = 2 容錯",
+      "tag": "ha-quorum",
+      "detail": "3 顆 Redis Sentinel（sso-poc-sentinel1~3）監控 mymaster，設定 quorum = 2 並啟用動態域名解析，可容忍單節點故障自動切換。",
+      "row": 0,
+      "col": 3,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 232,
+          "end_line": 279
+        },
+        {
+          "path": "redis-config/sentinel.conf",
+          "line": 1,
+          "end_line": 9
+        }
+      ]
+    },
+    {
+      "id": "admin",
+      "type": "external",
+      "icon": "person",
+      "label": "系統管理員",
+      "sublabel": "操作後台管理路由與撤銷 Token",
+      "tag": "operator",
+      "detail": "透過 Port 5001 登入管理後台，維護 YARP 路由、系統公告、停用業種並查詢或強制撤銷線上 Token。",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 188,
+          "end_line": 194
+        },
+        {
+          "path": "ssoproxymgr/Program.cs",
+          "line": 66,
+          "end_line": 85
+        }
+      ]
+    },
+    {
+      "id": "ssoproxymgr",
+      "type": "frontend",
+      "icon": "edit",
+      "label": "SSO 管理後台",
+      "sublabel": "ssoproxymgr :5001 · 路由與 Token",
+      "tag": "admin-ui",
+      "detail": "ASP.NET Core MVC 後台（172.31.254.8），以 Cookie 認證與 Session 保護，支援動態路由熱發佈與線上 Token 管理。",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 188,
+          "end_line": 212
+        },
+        {
+          "path": "ssoproxymgr/Program.cs",
+          "line": 91,
+          "end_line": 109
+        }
+      ]
+    },
+    {
+      "id": "ssoproxy",
+      "type": "security",
+      "icon": "lock",
+      "label": "SSO Proxy 雙節點叢集",
+      "sublabel": "proxy1/2 :8080 · JWE + YARP 代理",
+      "tag": "core",
+      "detail": "Active-Active 雙節點（172.31.254.11/.12）共用 ssoproxy-dp-keys，依序執行 SecurityHeaders、SecurityFilter、GlobalDefenseMiddleware 與 YARP 動態轉發。",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 28,
+          "end_line": 150
+        },
+        {
+          "path": "ssoproxy/Program.cs",
+          "line": 195,
+          "end_line": 248
+        },
+        {
+          "path": "ssoproxy/Middleware/GlobalDefenseMiddleware.cs",
+          "line": 42,
+          "end_line": 99
+        }
+      ]
+    },
+    {
+      "id": "redis_store",
+      "type": "database",
+      "icon": "cache",
+      "label": "Redis Master / Replica",
+      "sublabel": "AOF 持久化 · 憑證 / 路由 / 驗證碼",
+      "tag": "cache",
+      "detail": "1 Master + 1 Replica 啟用 AOF 持久化，存放 JWE Access/Refresh Family、YARP 路由快取（ssoproxy:reverseproxy:config）與驗證碼雜湊。",
+      "row": 1,
+      "col": 3,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 214,
+          "end_line": 230
+        }
+      ]
+    },
+    {
+      "id": "mssql",
+      "type": "database",
+      "icon": "database",
+      "label": "SQL Server (MSSQL)",
+      "sublabel": "proxy_* 路由、公告與停用業種表",
+      "tag": "primary-db",
+      "detail": "預設透過外部 SQLSERVER_ADDR 連線 sso 資料庫，保存 proxy_cluster、proxy_destination、proxy_route、bulletin_board 與 stop_industry。",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "database-config/schema.sql",
+          "line": 1,
+          "end_line": 68
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 62,
+          "end_line": 63
+        }
+      ]
+    },
+    {
+      "id": "etreasury",
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "e 財庫 (target-web3)",
+      "sublabel": "Nuxt 3 SSR :9092 · test3.gd.com",
+      "tag": "ssr-app",
+      "detail": "受保護 Nuxt 3 SSR 應用（baseURL /etreasury），可於 SSR 階段透過內網查詢 ssoproxy 取得登入使用者資料。",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 338,
+          "end_line": 360
+        },
+        {
+          "path": "target-web3/nuxt.config.ts",
+          "line": 15,
+          "end_line": 35
+        }
+      ]
+    },
+    {
+      "id": "target_static",
+      "type": "frontend",
+      "icon": "doc",
+      "label": "靜態目標站 (Web1 / 2)",
+      "sublabel": "Nginx :9090/:9091 · test1/test2",
+      "tag": "static-web",
+      "detail": "受 SSO Proxy 保護的靜態 HTML 後端（sso-poc-target-web1 與 sso-poc-target-web2），免實作登入驗證邏輯。",
+      "row": 2,
+      "col": 3,
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 314,
+          "end_line": 336
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "sso_core",
+      "kind": "security-group",
+      "label": "SSO 核心與邊緣防禦層",
+      "wraps": [
+        "nginx_lb",
+        "captcha_svc",
+        "ssoproxymgr",
+        "ssoproxy"
+      ]
+    },
+    {
+      "id": "redis_ha",
+      "kind": "region",
+      "label": "Redis Sentinel HA 叢集",
+      "wraps": [
+        "redis_sentinel",
+        "redis_store"
+      ]
+    },
+    {
+      "id": "protected_targets",
+      "kind": "region",
+      "label": "受保護後端目標站",
+      "wraps": [
+        "etreasury",
+        "target_static"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "client",
+      "to": "nginx_lb",
+      "label": "HTTP 請求 (Cookie / Bearer)",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 19,
+          "end_line": 21
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 14,
+          "end_line": 15
+        }
+      ]
+    },
+    {
+      "from": "nginx_lb",
+      "to": "client",
+      "label": "403 阻斷 / 429 限流",
+      "variant": "security",
+      "detail": "直接阻斷外部存取 /captcha/internal/ 與 /captcha/health（403），超出 10r/m（burst=10）則回傳 429。",
+      "citations": [
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 26,
+          "end_line": 37
+        }
+      ]
+    },
+    {
+      "from": "nginx_lb",
+      "to": "captcha_svc",
+      "label": "IP 限流轉發產生驗證碼",
+      "detail": "將 /captcha/api/v1/challenges 轉發至 captcha_service_pool 的 /api/v1/challenges。",
+      "citations": [
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 12,
+          "end_line": 14
+        },
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 35,
+          "end_line": 48
+        }
+      ]
+    },
+    {
+      "from": "nginx_lb",
+      "to": "ssoproxy",
+      "label": "Round Robin 輪詢轉發",
+      "variant": "emphasis",
+      "detail": "將一般流量與靜態資源轉發至 sso_proxy_pool（sso-poc-proxy1 與 sso-poc-proxy2），附帶 X-Forwarded-For / Proto。",
+      "citations": [
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 6,
+          "end_line": 10
+        },
+        {
+          "path": "f5-config/f5-ltm.conf",
+          "line": 58,
+          "end_line": 70
+        }
+      ]
+    },
+    {
+      "from": "ssoproxy",
+      "to": "nginx_lb",
+      "label": "攔截 400 / 401 / 302 登入",
+      "variant": "security",
+      "detail": "偵測 SQLi/XSS 回傳 400；API/AJAX 無效或過期憑證回傳 401（SSO-001/SSO-003）；未驗證瀏覽器重導向 /Home/SsoLogin。",
+      "citations": [
+        {
+          "path": "ssoproxy/Middleware/SecurityFilterMiddleware.cs",
+          "line": 29,
+          "end_line": 39
+        },
+        {
+          "path": "ssoproxy/Middleware/GlobalDefenseMiddleware.cs",
+          "line": 133,
+          "end_line": 173
+        },
+        {
+          "path": "ssoproxy/Middleware/GlobalDefenseMiddleware.cs",
+          "line": 292,
+          "end_line": 322
+        }
+      ]
+    },
+    {
+      "from": "ssoproxy",
+      "to": "captcha_svc",
+      "label": "內網核銷 (X-Api-Key)",
+      "variant": "security",
+      "detail": "登入提交時由 CaptchaServiceProxy 附帶 X-Api-Key 呼叫 /internal/v1/challenges/verify，逾時或異常採 Fail-Closed。",
+      "citations": [
+        {
+          "path": "ssoproxy/Proxy/CaptchaServiceProxy.cs",
+          "line": 16,
+          "end_line": 77
+        },
+        {
+          "path": "captchaservice/Controllers/InternalVerifyController.cs",
+          "line": 16,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "from": "captcha_svc",
+      "to": "redis_sentinel",
+      "label": "儲存雜湊與一次性消耗",
+      "detail": "透過 Sentinel 探索 mymaster 寫入驗證碼雜湊與 TTL，核銷時原子消耗防止重放。",
+      "citations": [
+        {
+          "path": "captchaservice/Repository/Redis/CaptchaRedisConnector.cs",
+          "line": 15,
+          "end_line": 26
+        },
+        {
+          "path": "captchaservice/Services/ChallengeService.cs",
+          "line": 68,
+          "end_line": 70
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 165,
+          "end_line": 166
+        }
+      ]
+    },
+    {
+      "from": "ssoproxy",
+      "to": "redis_sentinel",
+      "label": "JWE 驗證 / 3B 續期 / 快取",
+      "variant": "emphasis",
+      "detail": "透過 Sentinel 連線 Redis 存取 JWE Access Token、Refresh Token Family 輪換狀態與 YARP 路由快取。",
+      "citations": [
+        {
+          "path": "ssoproxy/Repository/Redis/RedisConnector.cs",
+          "line": 7,
+          "end_line": 20
+        },
+        {
+          "path": "ssoproxy/Services/Auth/TokenService.cs",
+          "line": 18,
+          "end_line": 63
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 65,
+          "end_line": 66
+        }
+      ]
+    },
+    {
+      "from": "redis_sentinel",
+      "to": "redis_store",
+      "label": "監控 mymaster / 故障轉移",
+      "variant": "dashed",
+      "detail": "持續健康檢查 Master 與 Replica，主節點異常達 5 秒且 2 顆以上 Sentinel 達成共識時自動升主。",
+      "citations": [
+        {
+          "path": "redis-config/sentinel.conf",
+          "line": 4,
+          "end_line": 9
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 222,
+          "end_line": 246
+        }
+      ]
+    },
+    {
+      "from": "admin",
+      "to": "ssoproxymgr",
+      "label": "Cookie 登入管理 :5001",
+      "detail": "管理員經 /Account/Login 取得 ssoproxymgr.auth Cookie 與 Session 後操作儀表板與設定頁。",
+      "citations": [
+        {
+          "path": "docker-compose.yml",
+          "line": 193,
+          "end_line": 194
+        },
+        {
+          "path": "ssoproxymgr/Program.cs",
+          "line": 66,
+          "end_line": 85
+        }
+      ]
+    },
+    {
+      "from": "ssoproxymgr",
+      "to": "ssoproxy",
+      "label": "BypassIP 熱發佈與撤銷",
+      "variant": "security",
+      "detail": "由 172.31.254.8 經 BypassIpFilter 呼叫 proxy1/2 的 /api/Mgr/publish 熱更新 YARP，並透過 /api/Mgr/tokens* 查詢或撤銷憑證。",
+      "citations": [
+        {
+          "path": "ssoproxymgr/Services/ReverseProxyManagerService.cs",
+          "line": 138,
+          "end_line": 180
+        },
+        {
+          "path": "ssoproxymgr/Services/TokenManagerService.cs",
+          "line": 73,
+          "end_line": 77
+        },
+        {
+          "path": "ssoproxy/Controllers/MgrController.cs",
+          "line": 14,
+          "end_line": 16
+        }
+      ]
+    },
+    {
+      "from": "ssoproxymgr",
+      "to": "mssql",
+      "label": "讀寫路由、公告與業種",
+      "detail": "透過 DAO 維護 proxy_cluster、proxy_destination、proxy_route、bulletin_board 與 stop_industry 資料表。",
+      "citations": [
+        {
+          "path": "ssoproxymgr/Services/ReverseProxyManagerService.cs",
+          "line": 99,
+          "end_line": 125
+        },
+        {
+          "path": "ssoproxymgr/Program.cs",
+          "line": 91,
+          "end_line": 94
+        }
+      ]
+    },
+    {
+      "from": "ssoproxy",
+      "to": "mssql",
+      "label": "啟動載入 YARP 路由",
+      "variant": "dashed",
+      "detail": "啟動或接收發佈時自 MSSQL 讀取啟用路由並回寫 Redis 快取；若資料庫不可用則降級改讀 Redis。",
+      "citations": [
+        {
+          "path": "ssoproxy/Program.cs",
+          "line": 197,
+          "end_line": 206
+        },
+        {
+          "path": "ssoproxy/Services/Proxy/ReverseProxyConfigService.cs",
+          "line": 45,
+          "end_line": 95
+        }
+      ]
+    },
+    {
+      "from": "ssoproxy",
+      "to": "etreasury",
+      "label": "驗證放行轉發 test3",
+      "variant": "emphasis",
+      "detail": "驗證通過後剝離 Authorization 與 Refresh Cookie，注入 X-User-Info 並由 YARP 轉發至 etreasury。",
+      "citations": [
+        {
+          "path": "ssoproxy/Middleware/GlobalDefenseMiddleware.cs",
+          "line": 212,
+          "end_line": 275
+        },
+        {
+          "path": "ssoproxy/Program.cs",
+          "line": 240,
+          "end_line": 241
+        }
+      ]
+    },
+    {
+      "from": "etreasury",
+      "to": "ssoproxy",
+      "label": "SSR 查詢 /api/auth/me",
+      "detail": "Nuxt SSR 透過 NUXT_SSO_PROXY_BASE_URL 攜帶請求 Cookie/Authorization 呼叫 /api/auth/me 取得使用者資訊。",
+      "citations": [
+        {
+          "path": "target-web3/app/composables/useSsoAuth.ts",
+          "line": 46,
+          "end_line": 71
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 349,
+          "end_line": 350
+        }
+      ]
+    },
+    {
+      "from": "ssoproxy",
+      "to": "target_static",
+      "label": "驗證放行轉發 test1/2",
+      "variant": "emphasis",
+      "detail": "依 Host（test1.gd.com / test2.gd.com）轉發至 target-web1 與 target-web2，同時隔離下游憑證標頭。",
+      "citations": [
+        {
+          "path": "ssoproxy/Middleware/GlobalDefenseMiddleware.cs",
+          "line": 212,
+          "end_line": 275
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 314,
+          "end_line": 336
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "雙憑證與 3B 無感續期",
+      "items": [
+        "Access Token（預設 30 分鐘）採 AES-256-GCM JWE 加密，搭配 480 分鐘 Refresh Token Family 與 10 秒寬限期。",
+        "瀏覽器整頁導覽於 Access Cookie 逾期時自動執行 3B 行內輪換；AJAX / API 則回傳 401（SSO-003 / SSO-001）。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "邊界安全與憑證隔離",
+      "items": [
+        "Nginx 封鎖外部存取 /captcha/internal/* 與 /captcha/health（403），並對驗證碼產生套用 10r/m IP 限流（429）。",
+        "GlobalDefenseMiddleware 轉發前剝離 Authorization 與 Refresh Cookie，雙節點共用 ssoproxy-dp-keys 確保 Antiforgery 一致。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "動態路由與 HA 降級",
+      "items": [
+        "ssoproxy 啟動時自 MSSQL 載入 YARP 路由並寫入 Redis 快取；若 DB 斷線則自動降級由 Redis 載入。",
+        "ssoproxymgr 經 BypassIP（172.31.254.8）向雙節點熱發佈路由與撤銷 Token；Redis 採 3 節點 Sentinel（quorum = 2）自動容錯。"
+      ]
+    }
+  ]
+}

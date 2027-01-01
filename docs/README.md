@@ -13,6 +13,7 @@
 | `docs/sd/` | **系統設計文件 (SD)** | `<feature-slug>-sd.md` | [_template.md](./sd/_template.md) |
 | `docs/testing/` | **測試計畫與測試案例 (Test Cases)** | `<feature-slug>-test-cases.md` | [_template.md](./testing/_template.md) |
 | `docs/adr/` | **架構決策紀錄 (ADR)** | `NNNN-<decision-slug>.md` | [_template.md](./adr/_template.md) |
+| `docs/deployment/` | **部署與維運規劃 (Deployment)** | `<env>-deployment-plan.md` | — |
 
 > **命名建議**：`<feature-slug>` 統一使用小寫 kebab-case（例如 `token-management`、`account-transfer`），讓四份文件能以相同前綴對應：
 > - `docs/requirements/token-management.md`
@@ -45,11 +46,28 @@
 
 | Feature Slug | 功能名稱 | 需求 (PRD) | 系統分析 (SA) | 系統設計 (SD) | 測試案例 (Test Cases) | 狀態 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `ssoproxy-core` | SSO Proxy 核心邊緣防禦與代理 | — | [sa](./sa/ssoproxy-core-sa.md) | [sd](./sd/ssoproxy-core-sd.md) | — | 已實作（串接範例見 [ssoproxy/README.md](../ssoproxy/README.md)） |
 | `token-management` | Token 管理 | [requirements](./requirements/token-management.md) | [sa](./sa/token-management-sa.md) | [sd](./sd/token-management-sd.md) | [test-cases](./testing/token-management-test-cases.md) | 已實作 |
 | `captcha-service` | 獨立圖形驗證碼服務 | [requirements](./requirements/captcha-service.md) | [sa](./sa/captcha-service-sa.md) | [sd](./sd/captcha-service-sd.md) | [test-cases](./testing/captcha-service-test-cases.md) | 已實作 |
 | `refresh-token` | Refresh Token 與過期通知 | [requirements](./requirements/refresh-token.md) | [sa](./sa/refresh-token-sa.md) | [sd](./sd/refresh-token-sd.md) | [test-cases](./testing/refresh-token-test-cases.md) | 已實作 |
 | `e2e-playwright` | 全系統 Playwright E2E 測試 | — | — | — | [test-cases](./testing/e2e-playwright-test-cases.md) | 已實作 |
 | `stress-test` | 全系統壓力測試計劃與 k6 套件 | — | — | — | [stress-test-plan](./testing/stress-test-plan.md) | 已規劃 |
+
+---
+
+## 架構決策紀錄 (ADR)
+
+| 編號 | 決策標題 | 日期 | 狀態 |
+| :--- | :--- | :--- | :--- |
+| [ADR-0001](./adr/0001-defer-kubernetes-adoption.md) | 短期內不導入 Kubernetes（採 Linux VM + Docker Compose 分階段演進） | `2026-12-31` | 已採納 |
+
+---
+
+## 部署與維運文件 (Deployment)
+
+| 文件 | 說明 | 狀態 | 關聯決策 |
+| :--- | :--- | :--- | :--- |
+| [production-deployment-plan.md](./deployment/production-deployment-plan.md) | SSO Proxy 正式環境部署規劃書與方案比較報告 | Draft | [ADR-0001](./adr/0001-defer-kubernetes-adoption.md) |
 
 ---
 

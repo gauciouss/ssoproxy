@@ -13,6 +13,7 @@
 | 決策維度 | 已確認決策 | 關鍵架構影響 |
 | :--- | :--- | :--- |
 | **部署平台方案** | 同時規劃並比較 **方案 A（地端 Linux + Docker Compose 離線部署）** 與 **方案 B（地端 VM 原生 .NET 10 Binary：B1 Linux `systemd` / B2 Windows `IIS`）** | 團隊審閱本報告後決定最終落地方案（或雙軌交付） |
+| **Kubernetes（K8s）評估** | 短期內不導入（NO-GO）；待符合規模、基礎設施與程式碼改造四項門檻後再分階段評估 | 詳見 [ADR-0001](../adr/0001-defer-kubernetes-adoption.md) |
 | **本次服務範圍** | 僅部署對外邊界雙服務：`ssoproxy` + `captchaservice`（排除 `ssoproxymgr`、`target-web1/2/3`） | `ssoproxy` 仍依賴 MSSQL 載入 YARP 路由；`/api/Mgr/*` 須由 F5 嚴格對外封鎖 |
 | **主機拓樸** | 多台 Active-Active 應用主機（至少 2 台），**同機併跑 `ssoproxy`（Port `8080`）與 `captchaservice`（Port `8081`）**，前端由企業 F5 BIG-IP LTM 分為兩個 Pool 負載平衡 | 同機內部驗證走本機低延遲網路；F5 兩個 Pool 指向相同主機群組的不同 Port |
 | **網路隔離模式** | **完全無外網（Air-gapped）** | 方案 A 採離線 `docker save/load` 搬運映像檔；方案 B 採離線套件／Self-Contained 或離線安裝 `.NET 10 Runtime/Hosting Bundle` |

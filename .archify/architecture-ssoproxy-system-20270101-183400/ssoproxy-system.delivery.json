@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ceb9b524-6c66-4f3a-a844-45ac82fc66af",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+  "output": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+  "specification": {
+    "sha256": "47369f8b39d2a023e28b09b6b3ef70fb8622790b5b714e07eaffc2ac140d601b",
+    "bytes": 18456
+  },
+  "artifact": {
+    "sha256": "c4e5900b85a7132b5fd7502209ed5d2d49bda83526b11d613ad828d87c254023",
+    "bytes": 933342
+  }
+}

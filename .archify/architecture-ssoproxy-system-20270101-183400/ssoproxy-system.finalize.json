@@ -1,0 +1,454 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2027-01-01T10:37:29.147Z",
+  "specification": {
+    "path": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+    "sha256": "47369f8b39d2a023e28b09b6b3ef70fb8622790b5b714e07eaffc2ac140d601b",
+    "bytes": 18456
+  },
+  "artifact": {
+    "path": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+    "sha256": "c4e5900b85a7132b5fd7502209ed5d2d49bda83526b11d613ad828d87c254023",
+    "bytes": 933342
+  },
+  "stages": {
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/opt/homebrew/Cellar/node/26.14.0_2/bin/node",
+        "/Users/gauciouss/.gemini/config/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+        "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/Users/gauciouss/workspace/ssoproxy",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "47369f8b39d2a023e28b09b6b3ef70fb8622790b5b714e07eaffc2ac140d601b",
+          "bytes": 18456
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 259,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.14.0_2/bin/node",
+        "/Users/gauciouss/.gemini/config/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+        "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/Users/gauciouss/workspace/ssoproxy",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "6313c9b2-7c81-4900-89fc-b4a3409e4fbf",
+        "ok": true,
+        "command": "deliver",
+        "type": "architecture",
+        "input": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+        "output": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+        "specification": {
+          "sha256": "47369f8b39d2a023e28b09b6b3ef70fb8622790b5b714e07eaffc2ac140d601b",
+          "bytes": 18456
+        },
+        "artifact": {
+          "sha256": "c4e5900b85a7132b5fd7502209ed5d2d49bda83526b11d613ad828d87c254023",
+          "bytes": 933342
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "evidence": {
+          "verified": true,
+          "repository": "https://github.com/gauciouss/ssoproxy",
+          "revision": "87cba0e87b94b2e212d9c5f0f19f4589ea9acd60",
+          "references": 57
+        },
+        "diagnostics": [
+          {
+            "code": "repository-evidence/comment-only-citation",
+            "severity": "warning",
+            "message": "/connections/13/citations/1 cites only comments or blank lines (ssoproxy/Program.cs:240-241); cite executable code or a live call site for behavior claims.",
+            "subject": {
+              "surface": "repository-evidence",
+              "path": "/connections/13/citations/1",
+              "diagramType": "architecture",
+              "collection": "connections",
+              "index": 13
+            },
+            "evidence": {
+              "sourcePath": "ssoproxy/Program.cs",
+              "line": 240,
+              "endLine": 241,
+              "revision": "87cba0e87b94b2e212d9c5f0f19f4589ea9acd60"
+            },
+            "supportedFixes": [
+              "expand or move the cited range to include executable code or the live call site"
+            ]
+          }
+        ],
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      },
+      "stderr": "archify: /connections/13/citations/1 cites only comments or blank lines (ssoproxy/Program.cs:240-241); cite executable code or a live call site for behavior claims."
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 89,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.14.0_2/bin/node",
+        "/Users/gauciouss/.gemini/config/skills/archify/bin/archify.mjs",
+        "check",
+        "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+        "artifact": {
+          "sha256": "c4e5900b85a7132b5fd7502209ed5d2d49bda83526b11d613ad828d87c254023",
+          "bytes": 933342
+        },
+        "checks": [
+          {
+            "name": "single_svg",
+            "ok": true,
+            "details": [
+              "found 1 <svg> block(s)"
+            ]
+          },
+          {
+            "name": "finite_svg",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "orthogonal_arrows",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "label_route_clearance",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_crossings",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_corridors",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "container_border_runs",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "route_rhythm",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "legend_clearance",
+            "ok": true,
+            "details": []
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "metrics": {
+            "properCrossings": 0,
+            "resolvedCrossovers": 0,
+            "ambiguousCorridors": 0,
+            "arrowheadCollisions": 0,
+            "containerBorderRuns": 0,
+            "labelRouteClearanceIssues": 0,
+            "labelCanvasOverflowIssues": 0,
+            "minLabelRouteClearance": 9.5,
+            "desktopReadabilityIssues": 0,
+            "viewportHeightIssues": 0,
+            "minProjectedNodeTextPx": 10,
+            "maxBends": 3,
+            "routesOverSuggestedBends": 3,
+            "maxStretch": 1.512,
+            "routesOverSuggestedStretch": 2,
+            "minSegmentPx": 26,
+            "minInteriorSegmentPx": 58,
+            "shortSegmentCount": 0,
+            "shortEndpointSegmentCount": 0,
+            "shortInteriorSegmentCount": 0,
+            "microSegmentCount": 0
+          },
+          "suggestedLimits": {
+            "bendsPerRelationship": 2,
+            "stretch": 1.35,
+            "segmentPx": 16,
+            "microSegmentPx": 8
+          },
+          "routeReview": {
+            "crossings": [],
+            "detours": [
+              {
+                "relationship": {
+                  "from": "nginx_lb",
+                  "to": "ssoproxy",
+                  "label": "Round Robin 輪詢轉發",
+                  "collectionIndex": 3,
+                  "artifactIndex": 4
+                },
+                "bends": 3,
+                "stretch": 1
+              },
+              {
+                "relationship": {
+                  "from": "ssoproxy",
+                  "to": "redis_sentinel",
+                  "label": "JWE 驗證 / 3B 續期 / 快取",
+                  "collectionIndex": 7,
+                  "artifactIndex": 8
+                },
+                "bends": 3,
+                "stretch": 1
+              },
+              {
+                "relationship": {
+                  "from": "redis_sentinel",
+                  "to": "redis_store",
+                  "label": "監控 mymaster / 故障轉移",
+                  "collectionIndex": 8,
+                  "artifactIndex": 9
+                },
+                "bends": 3,
+                "stretch": 1.414
+              },
+              {
+                "relationship": {
+                  "from": "admin",
+                  "to": "ssoproxymgr",
+                  "label": "Cookie 登入管理 :5001",
+                  "collectionIndex": 9,
+                  "artifactIndex": 10
+                },
+                "bends": 2,
+                "stretch": 1.512
+              }
+            ]
+          },
+          "leadingSpace": {
+            "measured": true,
+            "emptyTopPx": 26,
+            "emptyTopRatio": 0.04,
+            "occupiedTop": 26,
+            "viewBoxTop": 0,
+            "canvasHeight": 650,
+            "typicalNodeHeight": 86,
+            "reviewSuggested": false
+          },
+          "desktopReadability": {
+            "budgetBasis": "recognized-declared-wide",
+            "readerContract": "declared-wide-v1",
+            "availableDiagramWidth": 1317.2727272727273,
+            "actualBudgetPx": 1317.2727272727273,
+            "actualReaderWidth": 1347.2727272727273,
+            "desiredReaderWidth": 1347.2727272727273,
+            "viewportCap": 1376,
+            "limit": "source-size",
+            "requestedTargetPx": 10,
+            "requestedTargetMet": true,
+            "hardFloorPx": 6,
+            "hardFloorMet": true,
+            "minimumOwner": {
+              "kind": "edge",
+              "id": null,
+              "from": "client",
+              "to": "nginx_lb"
+            },
+            "minimumSourceTextPx": 11,
+            "minimumProjectedTextPx": 10,
+            "semanticTextCount": 41
+          },
+          "issues": []
+        },
+        "provenance": "current",
+        "deliveryReceiptId": "6313c9b2-7c81-4900-89fc-b4a3409e4fbf"
+      }
+    },
+    "browser-check": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": 324,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.14.0_2/bin/node",
+        "/Users/gauciouss/.gemini/config/skills/archify/bin/archify.mjs",
+        "browser-check",
+        "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+        "--json",
+        "--require-provenance"
+      ],
+      "execution": "in-process",
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "browser-check",
+        "evidenceKind": "automated-browser",
+        "status": "fail",
+        "visualReview": "not-requested",
+        "provenance": "current",
+        "deliveryReceiptId": "6313c9b2-7c81-4900-89fc-b4a3409e4fbf",
+        "artifact": {
+          "path": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+          "sha256": "c4e5900b85a7132b5fd7502209ed5d2d49bda83526b11d613ad828d87c254023",
+          "bytes": 933342
+        },
+        "state": {
+          "detail": "read",
+          "motion": "still"
+        },
+        "chrome": {
+          "status": "available",
+          "executable": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        },
+        "diagnostics": [
+          {
+            "code": "viewer/browser-check-runtime",
+            "severity": "error",
+            "message": "browser-check could not complete its Chrome inspection.",
+            "subject": {
+              "artifact": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html"
+            },
+            "evidence": {
+              "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[0101/183729.622215:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[0101/183729.623375:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[0101/183729.623575:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.14.0, libuv 1.53.0, darwin; pid=18265, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+            },
+            "supportedFixes": [
+              "resolve the reported Chrome inspection error, then rerun browser-check"
+            ]
+          }
+        ],
+        "containment": {
+          "status": "fail",
+          "policy": "fit-or-reader-declared-readable-vertical-scroll",
+          "viewports": []
+        },
+        "themeStates": {
+          "status": "fail",
+          "viewports": []
+        },
+        "readability": {
+          "status": "fail",
+          "minimumProjectedNodeTextPx": 6,
+          "viewports": []
+        },
+        "viewerChrome": {
+          "status": "fail",
+          "viewports": []
+        },
+        "captures": {
+          "status": "not-requested",
+          "screenshots": [],
+          "contactSheet": null
+        },
+        "sidecars": {
+          "receipt": "ssoproxy-system.browser-check.json",
+          "files": []
+        },
+        "error": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[0101/183729.622215:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[0101/183729.623375:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[0101/183729.623575:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.14.0, libuv 1.53.0, darwin; pid=18265, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[0101/183729.622215:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[0101/183729.623375:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[0101/183729.623575:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.14.0, libuv 1.53.0, darwin; pid=18265, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.finalize.json",
+    "summaryReceipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.finalize-summary.json",
+    "browserCheckReceipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "browser-check",
+  "finishedAt": "2027-01-01T10:37:29.891Z",
+  "durationMs": 743,
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "check-failed"
+  }
+}

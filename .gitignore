@@ -19,3 +19,7 @@ node_modules/
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+
+# Load Test Reports
+/loadtest/reports/*
+!/loadtest/reports/.gitkeep

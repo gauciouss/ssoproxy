@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+    "sha256": "47369f8b39d2a023e28b09b6b3ef70fb8622790b5b714e07eaffc2ac140d601b",
+    "bytes": 18456
+  },
+  "artifact": {
+    "path": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+    "sha256": "c4e5900b85a7132b5fd7502209ed5d2d49bda83526b11d613ad828d87c254023",
+    "bytes": 933342
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [
+    {
+      "code": "repository-evidence/comment-only-citation",
+      "severity": "warning",
+      "message": "/connections/13/citations/1 cites only comments or blank lines (ssoproxy/Program.cs:240-241); cite executable code or a live call site for behavior claims.",
+      "subject": {
+        "surface": "repository-evidence",
+        "path": "/connections/13/citations/1",
+        "diagramType": "architecture",
+        "collection": "connections",
+        "index": 13
+      },
+      "evidence": {
+        "sourcePath": "ssoproxy/Program.cs",
+        "line": 240,
+        "endLine": 241,
+        "revision": "87cba0e87b94b2e212d9c5f0f19f4589ea9acd60"
+      },
+      "supportedFixes": [
+        "expand or move the cited range to include executable code or the live call site"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/review-2/ssoproxy-system.finalize.json",
+    "summaryReceipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/review-2/ssoproxy-system.finalize-summary.json",
+    "browserCheckReceipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/review-2/ssoproxy-system.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "87cba0e87b94b2e212d9c5f0f19f4589ea9acd60",
+    "count": 57
+  },
+  "codeAnalysisOffer": {
+    "action": "offer-code-analysis",
+    "reason": "Archify’s built-in Architecture Diagnosis adds component findings, a radial star map, and a rotatable 3D view of repository dependencies.",
+    "instruction": "Use the referenced pitch once per repository and wait for consent before starting.",
+    "dependencies": "installed",
+    "diagramButton": true,
+    "quality": "showcase",
+    "start": {
+      "argv": [
+        "/opt/homebrew/Cellar/node/26.14.0_2/bin/node",
+        "/Users/gauciouss/.gemini/config/skills/archify/bin/archify.mjs",
+        "start",
+        "/Users/gauciouss/workspace/ssoproxy",
+        "--ir",
+        "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+        "--quality",
+        "showcase"
+      ]
+    },
+    "reference": "references/delivery-contract.md#architecture-diagnosis-offer"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 1663,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "routesOverSuggestedBends": 3,
+      "routesOverSuggestedStretch": 2
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [],
+      "detours": [
+        {
+          "relationship": {
+            "from": "nginx_lb",
+            "to": "ssoproxy",
+            "label": "Round Robin 輪詢轉發",
+            "collectionIndex": 3,
+            "artifactIndex": 4
+          },
+          "bends": 3,
+          "stretch": 1
+        },
+        {
+          "relationship": {
+            "from": "ssoproxy",
+            "to": "redis_sentinel",
+            "label": "JWE 驗證 / 3B 續期 / 快取",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "bends": 3,
+          "stretch": 1
+        },
+        {
+          "relationship": {
+            "from": "redis_sentinel",
+            "to": "redis_store",
+            "label": "監控 mymaster / 故障轉移",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "bends": 3,
+          "stretch": 1.414
+        },
+        {
+          "relationship": {
+            "from": "admin",
+            "to": "ssoproxymgr",
+            "label": "Cookie 登入管理 :5001",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "bends": 2,
+          "stretch": 1.512
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "nginx_lb → ssoproxy needs 3 bends. If the detour is confusing, move node nginx_lb or ssoproxy to align their centers on one row or column.",
+      "ssoproxy → redis_sentinel needs 3 bends. If the detour is confusing, move node ssoproxy or redis_sentinel to align their centers on one row or column.",
+      "redis_sentinel → redis_store needs 3 bends. If the detour is confusing, move node redis_sentinel or redis_store to align their centers on one row or column.",
+      "admin → ssoproxymgr needs 2 bends. If the detour is confusing, move node admin or ssoproxymgr to align their centers on one row or column."
+    ],
+    "repair": "Trace each path to its arrowhead at desktop size. Keep clear paths and user-fixed geometry. Only if a path is hard to follow in an editable draft, try one placement repair from references/architecture-layout-repair.md and rerun finalize."
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/candidate.json",
+    "sha256": "47369f8b39d2a023e28b09b6b3ef70fb8622790b5b714e07eaffc2ac140d601b",
+    "bytes": 18456
+  },
+  "artifact": {
+    "path": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html",
+    "sha256": "c4e5900b85a7132b5fd7502209ed5d2d49bda83526b11d613ad828d87c254023",
+    "bytes": 933342
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "fail"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[0101/183729.622215:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[0101/183729.623375:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[0101/183729.623575:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/gauciouss/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.14.0, libuv 1.53.0, darwin; pid=18265, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.finalize.json",
+    "summaryReceipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.finalize-summary.json",
+    "browserCheckReceipt": "/Users/gauciouss/workspace/ssoproxy/.archify/architecture-ssoproxy-system-20270101-183400/ssoproxy-system.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 743,
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  }
+}
